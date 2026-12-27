@@ -7,7 +7,7 @@ name = "localmatrix"
 version = "0.5.0"
 description = "Open-source, 100% air-gapped alternative to Hebbia Matrix & Legora Tabular Review with exact PDF bounding-box citations, Apache-2.0 local OCR fallback, and deterministic AST math audits."
 readme = "README.md"
-license = { text = "Apache-2.0" }
+license = "Apache-2.0"
 requires-python = ">=3.11"
 authors = [{ name = "Jaime Cabrera" }]
 keywords = ["local-llm", "ollama", "pdf", "ocr", "tabular-review", "air-gapped", "document-ai", "privacy"]

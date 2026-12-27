@@ -7,6 +7,7 @@ Optional engine: Docling (auto-detected if installed for deep OCR / complex layo
 from __future__ import annotations
 
 import hashlib
+import logging
 import re
 import threading
 import xml.etree.ElementTree as ET
@@ -16,17 +17,16 @@ from pathlib import Path
 
 import pypdfium2 as pdfium
 
+logger = logging.getLogger(__name__)
 MAX_DOCX_XML_BYTES = 25 * 1024 * 1024  # 25 MB decompressed zip-bomb guard
 _OCR_ENGINE_LOCK = threading.Lock()
 _RAPIDOCR_INSTANCE = None
-_RAPIDOCR_CHECKED = False
 
 
 def ocr_engine_name() -> str | None:
-    """Return installed Apache-2.0 local OCR engine name, or None."""
+    """Return installed Apache-2.0 local OCR engine name if importable and usable, or None."""
     try:
-        import rapidocr  # noqa: F401
-        return "rapidocr"
+        return "rapidocr" if _get_rapidocr() is not None else None
     except Exception:
         return None
 
@@ -36,17 +36,17 @@ def ocr_available() -> bool:
 
 
 def _get_rapidocr():
-    global _RAPIDOCR_INSTANCE, _RAPIDOCR_CHECKED
-    if _RAPIDOCR_CHECKED:
+    global _RAPIDOCR_INSTANCE
+    if _RAPIDOCR_INSTANCE is not None:
         return _RAPIDOCR_INSTANCE
     with _OCR_ENGINE_LOCK:
-        if not _RAPIDOCR_CHECKED:
+        if _RAPIDOCR_INSTANCE is None:
             try:
                 from rapidocr import RapidOCR
                 _RAPIDOCR_INSTANCE = RapidOCR()
-            except Exception:
-                _RAPIDOCR_INSTANCE = None
-            _RAPIDOCR_CHECKED = True
+            except Exception as exc:
+                logger.warning("RapidOCR failed to initialize: %s", exc)
+                return None
     return _RAPIDOCR_INSTANCE
 
 
@@ -64,9 +64,11 @@ def _deskew_pil_image(img, angles: tuple[float, ...] = (-4.0, -3.0, -2.0, -1.0, 
     ph = max(64, int(gray.height * scale))
     proxy = gray.resize((pw, ph), Image.Resampling.BILINEAR)
     arr0 = np.asarray(proxy, dtype=np.float32)
+    if float(np.std(arr0)) < 2.0:
+        return img, 0.0
     thresh = float(np.percentile(arr0, 25))
     best_angle = 0.0
-    best_score = -1.0
+    best_score = 0.0
     for ang in angles:
         rot = proxy.rotate(ang, resample=Image.Resampling.BILINEAR, fillcolor=255)
         arr = np.asarray(rot, dtype=np.float32)
@@ -77,9 +79,9 @@ def _deskew_pil_image(img, angles: tuple[float, ...] = (-4.0, -3.0, -2.0, -1.0, 
         if score > best_score:
             best_score = score
             best_angle = ang
-    if abs(best_angle) < 0.5:
+    if best_score <= 0.0 or abs(best_angle) < 0.5:
         return img, 0.0
-    return img.rotate(best_angle, resample=Image.Resampling.BICUBIC, fillcolor=(255, 255, 255)), best_angle
+    return img.rotate(best_angle, resample=Image.Resampling.BICUBIC, expand=True, fillcolor=(255, 255, 255)), best_angle
 
 
 def _ocr_page_lines(page) -> list[tuple[dict[str, float], str]]:
@@ -328,11 +330,25 @@ def _parse_with_pypdfium(filepath: Path, allow_ocr: bool = True) -> tuple[int, l
                     if ocr_lines:
                         raw_lines = ocr_lines
                         used_ocr = True
-                except Exception:
-                    pass
+                except Exception as exc:
+                    logger.exception("OCR fallback failed on %s page %d: %s", filepath.name, p_idx + 1, exc)
             page.close()
 
             page_blocks = _group_line_rects_into_blocks(p_idx + 1, raw_lines, global_idx)
+            # Keep OCR rows individually citable (avoid collapsing single-page scans into 1 giant block)
+            if used_ocr and len(raw_lines) > 1 and len(page_blocks) == 1:
+                page_blocks = [
+                    ParsedBlock(
+                        page_no=p_idx + 1,
+                        block_idx=global_idx + i,
+                        text=txt,
+                        x0=box["x0"],
+                        y0=box["y0"],
+                        x1=box["x1"],
+                        y1=box["y1"],
+                    )
+                    for i, (box, txt) in enumerate(sorted(raw_lines, key=lambda item: (round(item[0]["y0"], 2), item[0]["x0"])))
+                ]
             blocks.extend(page_blocks)
             global_idx += len(page_blocks)
         return page_count, blocks, used_ocr

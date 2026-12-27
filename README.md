@@ -28,7 +28,7 @@ Corpus (`10` PDFs, `40` extracted fields): **4 rotated/noisy image-only scans** 
 | Model | Field Accuracy | Math Audit | False Alerts | Avg Sec/Doc | Real Failure Modes Observed |
 | :--- | :---: | :---: | :---: | :---: | :--- |
 | **`qwen2.5-coder:7b`** *(best on hostile corpus)* | **40/40 (100.0%)** | **10/10** | **0** | **7.20s** | None on this 10-doc set *(see honest limitations below)* |
-| `gemma3:4b` *(default 4B, post-guards)* | **36/40 (90.0%)** | **7/10** | **3** | **7.47s** | Confused `Subtotal página 1` on `H08–H10` & `Total Factura` on `H05` *(improved from `34/40`, `6/10` pre-guards)* |
+| `gemma3:4b` *(default 4B, post-guards)* | **36/40 (90.0%)** | **7/10** | **3** | **7.47s** | Confused `Subtotal página 1` on `H08–H10` *(making `H09` mismatch trigger by `+1,050` instead of the real `+50`)* & `Total Factura` on `H05` *(improved from `34/40`, `6/10` pre-guards)* |
 
 > **Honest limitations (read before production use):**
 > - **Scanned PDF realism:** `H01–H04` and `H10` were cleanly typeset layouts rasterized, rotated `±2.1°..±3.8°`, contrast-washed, JPEG-compressed, and Gaussian-noised. **Not yet benchmarked** on crumpled phone photos, handwritten totals, thermal receipts, or dense skewed stamps/watermarks.

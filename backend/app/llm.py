@@ -217,33 +217,45 @@ async def extract_cell(
             conf = "low"
             is_missing_text = True
 
-    # General semantic cross-label guard for withholding/IRPF fields:
-    # prevent small local models from copying a VAT/IVA or Grand Total line into an IRPF/withholding cell.
+    # General semantic cross-label guard for withholding/IRPF & VAT/IVA fields (word-boundary regex,
+    # EU/international tax terms to prevent false abstentions on valid invoices or substrings like "private"/"renovation").
     if not is_missing_text and data_type in {"currency", "number"} and quote:
         cn_low = col_name.lower()
         ql = quote.lower()
-        is_withholding_col = any(tok in cn_low for tok in ("irpf", "withhold", "retenci"))
+        is_withholding_col = bool(re.search(r"\b(irpf|withhold\w*|retenci[oó]n|retenue|ritenuta|quellensteuer|tds)\b", cn_low))
         if is_withholding_col:
-            has_withholding_term = any(tok in ql for tok in ("irpf", "withhold", "retenci", "reten"))
+            has_withholding_term = bool(re.search(
+                r"\b(irpf|withhold\w*|retenci[oó]n|retenue|ritenuta|quellensteuer|steuerabzug|bronbelasting|tds)\b",
+                ql,
+            ))
             if not has_withholding_term:
                 norm_num = None
                 value = "Not found"
                 conf = "low"
                 is_missing_text = True
-        is_vat_col = any(tok in cn_low for tok in ("vat", "iva")) and not any(tok in cn_low for tok in ("id", "nif", "number"))
+        is_vat_col = (
+            bool(re.search(r"\b(vat|iva|igic|ipsi|tva|mwst|ust|btw|gst|hst|pst)\b", cn_low))
+            and not bool(re.search(r"\b(id|nif|cif|number|rate|pct|percent)\b", cn_low))
+        )
         if is_vat_col:
-            has_vat_term = any(tok in ql for tok in ("vat", "iva", "tax", "cuota", "impuesto"))
+            has_vat_term = bool(re.search(
+                r"\b(vat|iva|igic|ipsi|tva|mwst|ust|umsatzsteuer|mehrwertsteuer|btw|gst|hst|pst|cgst|sgst|tax|taxes|cuota|impuesto)\b",
+                ql,
+            ))
             if not has_vat_term:
                 norm_num = None
                 value = "Not found"
                 conf = "low"
                 is_missing_text = True
 
-    # General multi-page guard: if an invoice has multiple pages and a Subtotal/Base quote
-    # explicitly says it is a carried-forward partial page subtotal, downgrade confidence.
+    # General multi-page guard: if a Subtotal/Base quote explicitly indicates a partial/carried-forward
+    # page subtotal, downgrade confidence (handles ES & EN phrasing).
     if not is_missing_text and data_type in {"currency", "number"} and quote:
         ql = quote.lower()
-        if any(tok in ql for tok in ("suma parcial", "sigue en p", "carried forward", "subtotal pagina 1", "subtotal página 1", "page 1 subtotal")):
+        if any(tok in ql for tok in (
+            "suma parcial", "sigue en p", "arrastre", "carried forward", "brought forward",
+            "subtotal pagina 1", "subtotal página 1", "subtotal pág. 1", "page 1 subtotal", "subtotal page 1",
+        )):
             conf = "low"
 
     # Guard against small local models putting a fabricated number in normalized_number when value is missing/pending

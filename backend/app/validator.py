@@ -111,7 +111,7 @@ def parse_number_strict(raw: str | float | int | None) -> tuple[float | None, st
         num_part = m.group("num")
         is_pct = bool(m.group("pct"))
         # Check unary minus either captured inside match or immediately preceding match/currency
-        prefix = text[max(0, m.start() - 4) : m.start()]
+        prefix = text[max(0, m.start() - 8) : m.start()]
         is_neg = bool(m.group("sign")) or bool(re.search(r"-\s*(?:EUR|USD|GBP|CHF|[$€£])?\s*$", prefix, re.I))
         # Also detect trailing Unicode/ASCII minus if text is purely like "45,00 EUR -"
         if not is_neg and text.rstrip().endswith("-") and text.count("-") == 1:
@@ -182,6 +182,14 @@ def _subtracted_names(node: ast.AST, negated: bool = False) -> set[str]:
             return _subtracted_names(node.left, negated) | _subtracted_names(node.right, not negated)
         if isinstance(node.op, ast.Add):
             return _subtracted_names(node.left, negated) | _subtracted_names(node.right, negated)
+        if isinstance(node.op, ast.Mult):
+            if isinstance(node.right, ast.Constant) and isinstance(node.right.value, (int, float)) and node.right.value > 0:
+                return _subtracted_names(node.left, negated)
+            if isinstance(node.left, ast.Constant) and isinstance(node.left.value, (int, float)) and node.left.value > 0:
+                return _subtracted_names(node.right, negated)
+        if isinstance(node.op, ast.Div):
+            if isinstance(node.right, ast.Constant) and isinstance(node.right.value, (int, float)) and node.right.value > 0:
+                return _subtracted_names(node.left, negated)
     return set()
 
 
@@ -265,7 +273,7 @@ def evaluate_project_validations(
         if "subtotal" in slug or "base" in slug:
             alias_map.setdefault("subtotal", cid)
         if "vat" in slug or "iva" in slug or "tax" in slug:
-            if "id" not in slug and "nif" not in slug:
+            if not any(bad in slug for bad in ("id", "nif", "cif", "rate", "withhold", "retenci", "irpf")):
                 alias_map.setdefault("vat", cid)
                 alias_map.setdefault("tax", cid)
         if "irpf" in slug or "withholding" in slug:
@@ -314,12 +322,16 @@ def evaluate_project_validations(
                     else:
                         missing_vars.append(var)
                         continue
-                fval = float(num)
-                # Guard against double-negation on signed withholding/IRPF lines:
-                # e.g. formula "subtotal + vat - withholding == total" when document prints "-150,00 €"
-                if var in {"withholding", "irpf"} and var in subtracted_vars and fval < 0:
-                    fval = abs(fval)
-                env[var] = fval
+                env[var] = float(num)
+
+            # Guard against double-negation on signed withholding/IRPF lines on standard invoices:
+            # e.g. formula "subtotal + vat - withholding == total" when document prints "-150,00 €".
+            # Applied after populating env so subtotal sign check is deterministic regardless of set order
+            # (skipped on credit notes where subtotal < 0 so negative credit totals stay exact).
+            if not missing_vars and env.get("subtotal", 0.0) >= 0.0:
+                for var in subtracted_vars:
+                    if var in {"withholding", "irpf"} and env.get(var, 0.0) < 0.0:
+                        env[var] = abs(env[var])
 
             rhs_vars = _extract_names(rhs_ast)
             target_col_id = alias_map.get(rhs_vars[0]) if rhs_vars else None

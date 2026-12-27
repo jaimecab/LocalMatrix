@@ -483,6 +483,24 @@ def test_irpf_signed_withholding_no_double_negation(isolated_env):
         assert res[d1]["status"] == "ok", res[d1]
         assert res[d2]["status"] == "ok", res[d2]
 
+        # Credit note with negative subtotal & negative IRPF: -1000 + (-210) - (-150) == -1060
+        d3 = int(
+            conn.execute(
+                "INSERT INTO documents (project_id, filename, filepath, sha256, page_count, parser_engine, status, created_at) "
+                "VALUES (?, 'ES_CREDIT_IRPF.pdf', 'z', '3', 1, 'pypdfium2', 'ready', '2026-01-01')",
+                (pid,),
+            ).lastrowid
+        )
+        for name, val, num in [("Subtotal", "-1.000,00 EUR", -1000.0), ("VAT", "-210,00 EUR", -210.0), ("IRPF", "-EUR 150,00", -150.0), ("Total", "-1.060,00 EUR", -1060.0)]:
+            conn.execute(
+                "INSERT INTO cells (doc_id, col_id, value, normalized_number, confidence, quote, page_no, bbox_json, status, verified, validation_flag, validation_msg, updated_at) "
+                "VALUES (?, ?, ?, ?, 'high', 'q', 1, '[]', 'done', 0, 'none', '', '2026-01-01')",
+                (d3, col_ids[name], val, num),
+            )
+        assert parse_number("-EUR 150,00") == pytest.approx(-150.0)
+        res3 = {r["doc_id"]: r for r in evaluate_project_validations(conn, pid)}
+        assert res3[d3]["status"] == "ok", res3[d3]
+
 
 def test_scanned_image_pdf_ocr_fallback(tmp_path):
     from io import BytesIO

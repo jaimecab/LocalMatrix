@@ -98,26 +98,34 @@ def select_relevant_blocks(
 
     token_set = set(query_tokens)
     by_idx = {i: r for i, r in enumerate(rows)}
+    financial_col_re = re.compile(
+        r"\b(total|subtotal|base|imponible|vat|iva|igic|tva|mwst|ust|gst|irpf|tax|withhold\w*|retenci[oó]n|balance|amount|importe|due|net)\b",
+        re.IGNORECASE,
+    )
+    is_financial_col = bool(financial_col_re.search(f"{col_name} {col_prompt}"))
     summary_re = re.compile(
-        r"\b(total|base\s+imponible|cuota|iva|irpf|retenci[oó]n|subtotal|vat|tax|grand\s+total|balance\s+due|importe\s+total|resumen)\b",
+        r"\b(total|base\s+imponible|cuota|iva|igic|tva|mwst|ust|gst|irpf|retenci[oó]n|subtotal|vat|tax|grand\s+total|balance\s+due|importe\s+total|resumen)\b",
         re.IGNORECASE,
     )
     total_rows = len(rows)
     max_page = max(int(r["page_no"]) for r in rows)
+    tail_window = 5 if max_page > 5 else 10
     for i, r in enumerate(rows):
         bid = int(r["id"])
         txt_lower = str(r["text"]).lower()
-        hits = sum(1 for t in token_set if t in txt_lower)
+        hits = sum(1 for t in token_set if re.search(rf"\b{re.escape(t)}\b", txt_lower))
         if hits:
             scores[bid] = scores.get(bid, 0.0) + hits * 1.5
         # Always boost header blocks (title/parties/invoice metadata)
         if i < 2:
             scores[bid] = scores.get(bid, 0.0) + 1.5
-        # Always boost final-page summary & totals blocks so 2-page split tables keep Page 2 totals
-        if int(r["page_no"]) == max_page and i >= max(0, total_rows - 10):
-            scores[bid] = scores.get(bid, 0.0) + 2.4
-        if summary_re.search(txt_lower):
-            scores[bid] = scores.get(bid, 0.0) + 1.8
+        # Boost final-page summary & totals blocks ONLY for financial/totals columns
+        # so long 40-page contracts keep Governing Law / Liability Cap clauses ahead of signature blocks.
+        if is_financial_col:
+            if int(r["page_no"]) == max_page and i >= max(0, total_rows - tail_window):
+                scores[bid] = scores.get(bid, 0.0) + 2.4
+            if summary_re.search(txt_lower):
+                scores[bid] = scores.get(bid, 0.0) + 1.8
 
     ranked_indices = sorted(
         range(len(rows)),

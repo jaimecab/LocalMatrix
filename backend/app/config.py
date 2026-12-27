@@ -8,7 +8,9 @@ from urllib.parse import urlparse
 
 BASE_DIR = Path(__file__).resolve().parents[2]
 BACKEND_DIR = BASE_DIR / "backend"
-DATA_DIR = Path(os.environ.get("LOCALMATRIX_DATA_DIR", str(BASE_DIR / "data")))
+_IS_REPO_CHECKOUT = (BASE_DIR / "pyproject.toml").exists()
+_DEFAULT_DATA_DIR = (BASE_DIR / "data") if _IS_REPO_CHECKOUT else (Path.home() / ".localmatrix" / "data")
+DATA_DIR = Path(os.environ.get("LOCALMATRIX_DATA_DIR", str(_DEFAULT_DATA_DIR)))
 UPLOAD_DIR = DATA_DIR / "uploads"
 DEMO_DIR = BASE_DIR / "demo_docs"
 DB_PATH = DATA_DIR / "localmatrix.db"
