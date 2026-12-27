@@ -4,13 +4,22 @@
 > Turn folders of messy PDFs into a verifiable Excel-like matrix with **exact yellow bounding-box citations** and **deterministic math audits** — running entirely on your own machine with Wi-Fi OFF.
 
 ![License](https://img.shields.io/badge/license-Apache--2.0-blue)
+![Release](https://img.shields.io/badge/release-v0.2.0-amber)
 ![Air-Gapped](https://img.shields.io/badge/privacy-100%25%20Air--Gapped-10b981)
 ![Ollama](https://img.shields.io/badge/LLM-Ollama%20%7C%20llama.cpp%20%7C%20BYOK-f59e0b)
 ![Zero Cloud](https://img.shields.io/badge/cloud%20cost-%240-slate)
 
-![LocalMatrix — Air-Gapped Tabular Document Review with Exact PDF Bounding-Box Citations](assets/hero-demo.png)
+![LocalMatrix Live Demo — Click any cell to jump straight to exact amber PDF bounding-box citations](assets/demo.gif)
 
-> **Observed local benchmark (RTX 5060 8 GB VRAM, `gemma3:4b`, Wi-Fi off):** 5 vendor invoices × 8 columns = **40 cells extracted in ~52s (1.30s/cell)**, **100% bounding-box citation coverage (40/40)**, **0 errors**, **0 cloud calls** — automatically catching the deliberate **+45.00 € billing mismatch** in `INV-2026-004_MeridianDesign.pdf`.
+> **Observed local benchmark (RTX 5060 8 GB VRAM, `gemma3:4b`, Wi-Fi off):**
+> - **Invoices Pack (5 PDFs × 8 cols = 40 cells):** **44.4s (1.11s/cell)** · **40/40 exact bbox citations (100%)** · **0 errors** · catches deliberate **+45.00 € billing mismatch** in `INV-2026-004_MeridianDesign.pdf`
+> - **Contracts Pack (5 multi-page PDFs × 7 cols = 35 cells):** **49.2s (1.41s/cell)** · **35/35 exact bbox citations (100%)** · **0 errors** · jumps straight to Page 2 auto-renewal traps & termination penalties
+
+### Multi-Page Contract Audit (Page 2 Clause Highlighting)
+![Multi-Page Contract Audit — Auto-Renewal Trap Highlighted on Page 2](assets/contracts-demo.png)
+
+### Invoice Audit + Deterministic Math Checker + Live `SUM` Footer
+![Invoice Audit — Math Mismatch Flagged with Exact Amber Bounding Boxes](assets/hero-demo.png)
 
 ---
 
@@ -21,7 +30,7 @@ Chatting with one PDF at a time doesn't scale when you have **50 contracts, 120 
 **LocalMatrix gives you the spreadsheet-to-PDF workflow locally, free, and air-gapped:**
 
 1. **Drop a folder of PDFs** (contracts, invoices, quotes, resumes).
-2. **Define typed columns** (or load a 1-click template: *Contract Review*, *Invoice Audit*, *Quote Comparison*, *Candidate Screening*).
+2. **Define typed columns** (or load 1 of 6 built-in templates: *Contract Review*, *Invoice Audit*, *Real Estate Lease & Mortgage Audit*, *Scientific Paper Review*, *Quote Comparison*, *Candidate Screening*).
 3. **Run Extraction locally** via Ollama (or `llama.cpp` / vLLM / optional BYOK). Watch cells stream in live via SSE.
 4. **Click any cell** → the embedded offline PDF viewer jumps straight to the exact page and **highlights the verbatim source quote in glowing amber bounding boxes**.
 5. **Catch silent math errors deterministically** — safe AST rules (e.g. `subtotal + vat - withholding == total`) flag overcharges in bright red before you pay a bill.
@@ -120,8 +129,10 @@ LocalMatrix automatically detects Docling and exposes it in **Engine & Air-Gap S
 - [x] Real-time SSE cell streaming + safe AST arithmetic validation engine
 - [x] Built-in demo packs (5 Commercial Contracts + 5 Vendor Invoices with intentional discrepancy)
 - [x] Styled `.xlsx` (`Matrix` + `Audit_Citations`) and `.csv` export
+- [x] Visual Audit Formula Rule Builder UI (`POST`/`PATCH`/`DELETE` with safe AST validation)
+- [x] 6 built-in extraction templates (`contracts`, `invoices`, `quotes`, `resumes`, `real_estate`, `papers`)
+- [x] Live row filtering (`All` / `Mismatches` / `Low Conf` / `Unverified`), search, sticky `SUM` footer, and single-cell retry
 - [ ] Tauri v2 one-click signed desktop installers (`.exe` / `.dmg`)
-- [ ] Custom visual formula builder for cross-column validation rules
 - [ ] Multi-document batch diff & side-by-side clause redlining
 - [ ] Embedded `llama-server` auto-managed binary for zero-Ollama onboarding
 

@@ -14,7 +14,7 @@ Turn off Wi-Fi (or toggle Airplane Mode) on screen so viewers see it's truly off
 4. **0:18–0:25**: Click the red `Total` cell → PDF jumps straight to `EUR 2,165.00` highlighted in glowing amber. Then click `Subtotal` and `IRPF` to show instant bbox jumping.
 5. **0:25–0:30**: Click **Export .xlsx** and briefly flash the clean 2-sheet Excel output (`Matrix` + `Audit_Citations`).
 
-`assets/hero-demo.png` is already captured from a live local `gemma3:4b` extraction run and embedded in `README.md`. For a video/GIF follow-up, record the 30-second flow below with Wi-Fi off:
+`assets/demo.gif` (539 KB, 9-frame animated walkthrough), `assets/hero-demo.png`, and `assets/contracts-demo.png` are already captured from live local `gemma3:4b` runs on an RTX 5060 and embedded in `README.md`. Attach `assets/demo.gif` directly to your X/Reddit/LinkedIn posts! Optional extended video flow:
 
 ---
 
