@@ -1,0 +1,28 @@
+[project]
+name = "localmatrix"
+version = "0.2.0"
+description = "Open-source, 100% air-gapped alternative to Hebbia Matrix & Legora Tabular Review with exact PDF bounding-box citations and deterministic AST math audits."
+readme = "README.md"
+license = { text = "Apache-2.0" }
+requires-python = ">=3.11"
+authors = [{ name = "Jaime Cabrera" }]
+keywords = ["local-llm", "ollama", "pdf", "tabular-review", "air-gapped", "document-ai", "privacy"]
+
+dependencies = [
+    "fastapi>=0.115.0",
+    "uvicorn[standard]>=0.32.0",
+    "pydantic>=2.9.0",
+    "pymupdf>=1.25.0",
+    "httpx>=0.27.0",
+    "openpyxl>=3.1.5",
+    "python-multipart>=0.0.12",
+]
+
+[project.optional-dependencies]
+docling = ["docling>=2.15.0"]
+dev = ["pytest>=8.3.0", "reportlab>=4.2.5"]
+
+[project.urls]
+Homepage = "https://github.com/jaimecab/LocalMatrix"
+Repository = "https://github.com/jaimecab/LocalMatrix"
+Issues = "https://github.com/jaimecab/LocalMatrix/issues"

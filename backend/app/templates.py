@@ -11,7 +11,7 @@ TEMPLATES: dict[str, dict] = {
             {
                 "name": "Counterparty",
                 "data_type": "text",
-                "prompt": "Identify the vendor, landlord, or counterparty contracting with Acme Digital Operations S.L.",
+                "prompt": "Identify the external vendor, landlord, or service provider (the OTHER party, NOT Acme Digital Operations S.L.).",
             },
             {
                 "name": "Annual Value",
@@ -122,6 +122,92 @@ TEMPLATES: dict[str, dict] = {
             {"name": "Core Skills", "data_type": "text", "prompt": "List top 5 technical or domain skills mentioned."},
             {"name": "Languages", "data_type": "text", "prompt": "List spoken languages and proficiency levels."},
             {"name": "Location", "data_type": "text", "prompt": "Extract city/country or remote status."},
+        ],
+        "validation_rules": [],
+    },
+    "real_estate": {
+        "id": "real_estate",
+        "name": "Real Estate Lease & Mortgage Audit",
+        "description": "Compare residential or commercial leases and mortgage offers side-by-side with exact clause citations.",
+        "columns": [
+            {
+                "name": "Property / Address",
+                "data_type": "text",
+                "prompt": "Extract the full property address, suite/unit number, or area.",
+            },
+            {
+                "name": "Landlord / Lender",
+                "data_type": "text",
+                "prompt": "Extract the landlord, property owner, or mortgage lender name.",
+            },
+            {
+                "name": "Monthly Payment",
+                "data_type": "currency",
+                "prompt": "Extract the monthly base rent or monthly mortgage installment amount (include currency).",
+            },
+            {
+                "name": "Security Deposit",
+                "data_type": "currency",
+                "prompt": "Extract the mandatory security deposit, guarantee, or down payment amount.",
+            },
+            {
+                "name": "Lease / Loan Term",
+                "data_type": "text",
+                "prompt": "Extract the total duration, start date, and expiration/maturity date.",
+            },
+            {
+                "name": "Indexation / IPC",
+                "data_type": "text",
+                "prompt": "Extract any annual rent adjustment, CPI/IPC indexation, or interest rate reset clause.",
+            },
+            {
+                "name": "Break Fee & Notice",
+                "data_type": "text",
+                "prompt": "Extract the early termination penalty, break fee, and required written notice period.",
+            },
+        ],
+        "validation_rules": [],
+    },
+    "papers": {
+        "id": "papers",
+        "name": "Scientific Paper / Literature Review",
+        "description": "Run air-gapped systematic reviews across research PDFs with verbatim result and limitation citations.",
+        "columns": [
+            {
+                "name": "Paper Title",
+                "data_type": "text",
+                "prompt": "Extract the full title of the research paper.",
+            },
+            {
+                "name": "Authors & Year",
+                "data_type": "text",
+                "prompt": "Extract the lead authors (or first author et al.) and publication year.",
+            },
+            {
+                "name": "Methodology",
+                "data_type": "text",
+                "prompt": "Summarize the core method, model architecture, or experimental design in 1 short sentence.",
+            },
+            {
+                "name": "Dataset / Sample Size",
+                "data_type": "text",
+                "prompt": "Extract the benchmark dataset(s), cohort, or sample size evaluated.",
+            },
+            {
+                "name": "Key Quantitative Result",
+                "data_type": "text",
+                "prompt": "Extract the headline quantitative metric or finding (e.g., accuracy, F1, speedup, p-value).",
+            },
+            {
+                "name": "Limitations",
+                "data_type": "text",
+                "prompt": "Extract the main limitation, caveat, or failure mode acknowledged by the authors.",
+            },
+            {
+                "name": "Code / Data Availability",
+                "data_type": "text",
+                "prompt": "Extract any GitHub repo, dataset link, or open-source license availability statement.",
+            },
         ],
         "validation_rules": [],
     },
