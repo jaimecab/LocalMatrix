@@ -12,9 +12,13 @@ from openpyxl.utils import get_column_letter
 
 
 def _safe_cell(val):
-    """Neutralize CSV/Excel formula injection for untrusted strings."""
-    if isinstance(val, str) and val and val[0] in ("=", "+", "-", "@", "\t", "\r"):
-        return "'" + val
+    """Neutralize CSV/Excel formula injection for untrusted strings (incl. leading whitespace/newlines)."""
+    if isinstance(val, str):
+        stripped = val.lstrip(" \t\r\n")
+        if stripped and stripped[0] in ("=", "+", "-", "@"):
+            return "'" + val
+        if val and val[0] in ("\t", "\r", "\n"):
+            return "'" + val
     return val
 
 
@@ -51,7 +55,7 @@ def export_project_xlsx(conn: sqlite3.Connection, project_id: int) -> bytes:
     # Sheet 1: Matrix
     ws = wb.active
     ws.title = "Matrix"
-    headers = ["Document", "Pages"] + [str(c["name"]) for c in cols] + ["Audit Status"]
+    headers = ["Document", "Pages"] + [_safe_cell(str(c["name"])) for c in cols] + ["Audit Status"]
     ws.append(headers)
     for col_idx in range(1, len(headers) + 1):
         cell = ws.cell(row=1, column=col_idx)
@@ -61,7 +65,7 @@ def export_project_xlsx(conn: sqlite3.Connection, project_id: int) -> bytes:
 
     for r_idx, doc in enumerate(docs, start=2):
         doc_id = int(doc["id"])
-        row_values = [str(doc["filename"]), int(doc["page_count"])]
+        row_values = [_safe_cell(str(doc["filename"])), int(doc["page_count"])]
         has_mismatch = False
         has_ok = False
         for c in cols:
