@@ -4,7 +4,7 @@
 > Turn folders of messy PDFs into a verifiable Excel-like matrix with **exact yellow bounding-box citations** and **deterministic math audits** — running entirely on your own machine with Wi-Fi OFF.
 
 ![License](https://img.shields.io/badge/license-Apache--2.0-blue)
-![Release](https://img.shields.io/badge/release-v0.2.0-amber)
+![Release](https://img.shields.io/badge/release-v0.3.0-amber)
 ![Air-Gapped](https://img.shields.io/badge/privacy-100%25%20Air--Gapped-10b981)
 ![Ollama](https://img.shields.io/badge/LLM-Ollama%20%7C%20llama.cpp%20%7C%20BYOK-f59e0b)
 ![Zero Cloud](https://img.shields.io/badge/cloud%20cost-%240-slate)
@@ -14,6 +14,21 @@
 > **Observed local benchmark (RTX 5060 8 GB VRAM, `gemma3:4b`, Wi-Fi off):**
 > - **Invoices Pack (5 PDFs × 8 cols = 40 cells):** **44.4s (1.11s/cell)** · **40/40 exact bbox citations (100%)** · **0 errors** · catches deliberate **+45.00 € billing mismatch** in `INV-2026-004_MeridianDesign.pdf`
 > - **Contracts Pack (5 multi-page PDFs × 7 cols = 35 cells):** **49.2s (1.41s/cell)** · **35/35 exact bbox citations (100%)** · **0 errors** · jumps straight to Page 2 auto-renewal traps & termination penalties
+
+## Local LLM Benchmarks (RTX 5060 8 GB VRAM, Wi-Fi OFF)
+
+Reproduce anytime with:
+```bash
+python backend/scripts/benchmark_models.py --models gemma3:4b qwen2.5-coder:7b
+```
+
+| Model | Cells (5 Invoices + 5 Contracts) | Total Time | Sec/Cell | Ground-Truth Accuracy | BBox Coverage | Math Audit |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: |
+| **`gemma3:4b`** *(recommended)* | 75 | 121.46s | 1.62s | **65/65 (100.0%)** | **75/75 (100%)** | **5/5 PASS** |
+| `qwen2.5-coder:7b` | 75 | 110.06s | 1.47s | **61/65 (93.8%)** | 73/75 (97%) | **5/5 PASS** |
+
+### Side-by-Side Document Comparison (`DIFF` + `LOW`/`HIGH` Badges)
+![Side-by-Side Contract Comparison — Diff Detection & Source Jump](assets/compare-demo.png)
 
 ### Multi-Page Contract Audit (Page 2 Clause Highlighting)
 ![Multi-Page Contract Audit — Auto-Renewal Trap Highlighted on Page 2](assets/contracts-demo.png)
@@ -29,7 +44,7 @@ Chatting with one PDF at a time doesn't scale when you have **50 contracts, 120 
 
 **LocalMatrix gives you the spreadsheet-to-PDF workflow locally, free, and air-gapped:**
 
-1. **Drop a folder of PDFs** (contracts, invoices, quotes, resumes).
+1. **Drop a folder of documents** (`.pdf`, `.docx`, `.txt`, or `.md` — contracts, invoices, quotes, resumes, real estate leases, research papers).
 2. **Define typed columns** (or load 1 of 6 built-in templates: *Contract Review*, *Invoice Audit*, *Real Estate Lease & Mortgage Audit*, *Scientific Paper Review*, *Quote Comparison*, *Candidate Screening*).
 3. **Run Extraction locally** via Ollama (or `llama.cpp` / vLLM / optional BYOK). Watch cells stream in live via SSE.
 4. **Click any cell** → the embedded offline PDF viewer jumps straight to the exact page and **highlights the verbatim source quote in glowing amber bounding boxes**.
@@ -102,6 +117,20 @@ Watch `INV-2026-004_MeridianDesign.pdf` light up in **red** for an intentional �
 
 ---
 
+## Shareable Template Packs (`.localmatrix.json`)
+
+Export your project's columns and safe AST validation rules (ZERO private document contents) as a single JSON file via **Templates → Download `.localmatrix.json`**. Ready-to-use community packs live in `templates_community/`:
+- `es_autonomos_trimestre.localmatrix.json` — Spanish quarterly expense/invoice audit (`Base Imponible + IVA - IRPF == Total`).
+- `nda_red_flags.localmatrix.json` — NDA trap detector (Mutual vs One-Way, Residuals, Non-Solicit, Survival Term).
+
+## Native Desktop Wrapper (Tauri v2)
+
+A precompiled Windows executable (`localmatrix-desktop-v0.3.0-win64.exe`, 8.6 MB) is attached to the [v0.3.0 Release](https://github.com/jaimecab/LocalMatrix/releases/tag/v0.3.0). To build from source:
+```bash
+cd src-tauri
+cargo build --release
+```
+
 ## Optional Deep OCR (`Docling`)
 
 For scanned PDFs or complex multi-column tables, install the optional IBM Research [Docling](https://github.com/DS4SD/docling) extra:
@@ -132,8 +161,10 @@ LocalMatrix automatically detects Docling and exposes it in **Engine & Air-Gap S
 - [x] Visual Audit Formula Rule Builder UI (`POST`/`PATCH`/`DELETE` with safe AST validation)
 - [x] 6 built-in extraction templates (`contracts`, `invoices`, `quotes`, `resumes`, `real_estate`, `papers`)
 - [x] Live row filtering (`All` / `Mismatches` / `Low Conf` / `Unverified`), search, sticky `SUM` footer, and single-cell retry
-- [ ] Tauri v2 one-click signed desktop installers (`.exe` / `.dmg`)
-- [ ] Multi-document batch diff & side-by-side clause redlining
+- [x] Multi-format ingestion (`.pdf`, `.docx`, `.txt`, `.md`) + side-by-side **Compare** diff modal
+- [x] Shareable `.localmatrix.json` template packs + reproducible 2-model RTX 5060 benchmark harness
+- [x] Native Tauri v2 desktop wrapper (`src-tauri/`, Windows release binary compiled)
+- [ ] Signed `.msi` / macOS `.dmg` desktop installers via GitHub Actions CI (`docs/ci.yml.example`)
 - [ ] Embedded `llama-server` auto-managed binary for zero-Ollama onboarding
 
 ---
