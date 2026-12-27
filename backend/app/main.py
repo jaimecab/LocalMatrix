@@ -38,7 +38,7 @@ from .llm import extract_cell, list_ollama_models
 from .parser import docling_available, parse_pdf
 from .retrieval import select_relevant_blocks
 from .templates import get_template, list_templates
-from .validator import evaluate_project_validations, parse_number
+from .validator import evaluate_project_validations, parse_number, validate_formula_syntax
 
 
 @asynccontextmanager
@@ -50,7 +50,7 @@ async def lifespan(_app: FastAPI):
 
 app = FastAPI(
     title="LocalMatrix",
-    version="0.1.0",
+    version="0.2.0",
     description="Open-source, air-gapped tabular document review with exact visual PDF citations.",
     lifespan=lifespan,
 )
@@ -105,6 +105,12 @@ class CellPatch(BaseModel):
 class ValidationRuleCreate(BaseModel):
     name: str
     formula_expr: str
+
+
+class ValidationRuleUpdate(BaseModel):
+    name: str | None = None
+    formula_expr: str | None = None
+    active: bool | None = None
 
 
 # ------------------------- Internal Helpers ------------------------- #
@@ -509,13 +515,77 @@ def api_delete_column(col_id: int):
 
 @app.post("/api/projects/{project_id}/rules")
 def api_add_rule(project_id: int, payload: ValidationRuleCreate):
+    name = payload.name.strip()
+    formula = payload.formula_expr.strip()
+    if not name:
+        raise HTTPException(status_code=400, detail="Rule name is required.")
+    ok, err = validate_formula_syntax(formula)
+    if not ok:
+        raise HTTPException(status_code=400, detail=err)
     with get_conn() as conn:
+        if not conn.execute("SELECT id FROM projects WHERE id=?", (project_id,)).fetchone():
+            raise HTTPException(status_code=404, detail="Project not found.")
         cur = conn.execute(
             "INSERT INTO validation_rules (project_id, name, formula_expr, active) VALUES (?, ?, ?, 1)",
-            (project_id, payload.name.strip(), payload.formula_expr.strip()),
+            (project_id, name, formula),
         )
-        row = conn.execute("SELECT * FROM validation_rules WHERE id=?", (int(cur.lastrowid),)).fetchone()
-    return dict(row)
+        rule = dict(conn.execute("SELECT * FROM validation_rules WHERE id=?", (int(cur.lastrowid),)).fetchone())
+        results = evaluate_project_validations(conn, project_id)
+        cell_rows = conn.execute(
+            "SELECT c.* FROM cells c JOIN documents d ON d.id = c.doc_id WHERE d.project_id=?",
+            (project_id,),
+        ).fetchall()
+    return {"rule": rule, "results": results, "cells": [_serialize_cell(r) for r in cell_rows]}
+
+
+@app.patch("/api/rules/{rule_id}")
+def api_update_rule(rule_id: int, payload: ValidationRuleUpdate):
+    updates = payload.model_dump(exclude_none=True)
+    if not updates:
+        raise HTTPException(status_code=400, detail="No fields to update.")
+    if "formula_expr" in updates:
+        formula = str(updates["formula_expr"]).strip()
+        ok, err = validate_formula_syntax(formula)
+        if not ok:
+            raise HTTPException(status_code=400, detail=err)
+        updates["formula_expr"] = formula
+    if "name" in updates:
+        updates["name"] = str(updates["name"]).strip()
+        if not updates["name"]:
+            raise HTTPException(status_code=400, detail="Rule name cannot be empty.")
+    if "active" in updates:
+        updates["active"] = 1 if updates["active"] else 0
+
+    with get_conn() as conn:
+        row = conn.execute("SELECT * FROM validation_rules WHERE id=?", (rule_id,)).fetchone()
+        if not row:
+            raise HTTPException(status_code=404, detail="Validation rule not found.")
+        project_id = int(row["project_id"])
+        sets = ", ".join(f"{k}=?" for k in updates)
+        conn.execute(f"UPDATE validation_rules SET {sets} WHERE id=?", (*updates.values(), rule_id))
+        rule = dict(conn.execute("SELECT * FROM validation_rules WHERE id=?", (rule_id,)).fetchone())
+        results = evaluate_project_validations(conn, project_id)
+        cell_rows = conn.execute(
+            "SELECT c.* FROM cells c JOIN documents d ON d.id = c.doc_id WHERE d.project_id=?",
+            (project_id,),
+        ).fetchall()
+    return {"rule": rule, "results": results, "cells": [_serialize_cell(r) for r in cell_rows]}
+
+
+@app.delete("/api/rules/{rule_id}")
+def api_delete_rule(rule_id: int):
+    with get_conn() as conn:
+        row = conn.execute("SELECT project_id FROM validation_rules WHERE id=?", (rule_id,)).fetchone()
+        if not row:
+            raise HTTPException(status_code=404, detail="Validation rule not found.")
+        project_id = int(row["project_id"])
+        conn.execute("DELETE FROM validation_rules WHERE id=?", (rule_id,))
+        results = evaluate_project_validations(conn, project_id)
+        cell_rows = conn.execute(
+            "SELECT c.* FROM cells c JOIN documents d ON d.id = c.doc_id WHERE d.project_id=?",
+            (project_id,),
+        ).fetchall()
+    return {"deleted": rule_id, "results": results, "cells": [_serialize_cell(r) for r in cell_rows]}
 
 
 # ------------------------- Cells & Validation ------------------------- #

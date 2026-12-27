@@ -7,6 +7,7 @@ import {
   ChevronLeft,
   ChevronRight,
   FileSearch,
+  RefreshCw,
   ZoomIn,
   ZoomOut,
   Quote,
@@ -21,14 +22,18 @@ interface PdfViewerProps {
   document: DocumentItem | null;
   column: ColumnItem | null;
   cell: CellItem | null;
+  isExtracting?: boolean;
   onToggleVerify: (cell: CellItem) => void;
+  onRerunCell?: (docId: number, colId: number) => void;
 }
 
 export const PdfViewer: React.FC<PdfViewerProps> = ({
   document: docItem,
   column,
   cell,
+  isExtracting,
   onToggleVerify,
+  onRerunCell,
 }) => {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -154,17 +159,30 @@ export const PdfViewer: React.FC<PdfViewerProps> = ({
                   {cell.value || '—'}
                 </div>
               </div>
-              <button
-                onClick={() => onToggleVerify(cell)}
-                className={`shrink-0 inline-flex items-center gap-1 px-2 py-1 rounded-md text-[11px] font-semibold border transition ${
-                  cell.verified
-                    ? 'border-emerald-500/50 bg-emerald-500/20 text-emerald-200'
-                    : 'border-slate-700 bg-slate-900 hover:bg-slate-800 text-slate-300'
-                }`}
-              >
-                <CheckCircle2 className="w-3.5 h-3.5" />
-                <span>{cell.verified ? 'Verified' : 'Verify'}</span>
-              </button>
+              <div className="flex items-center gap-1.5 shrink-0">
+                {onRerunCell && (
+                  <button
+                    onClick={() => onRerunCell(docItem.id, column.id)}
+                    disabled={Boolean(isExtracting)}
+                    title="Re-extract just this cell"
+                    className="inline-flex items-center gap-1 px-2 py-1 rounded-md text-[11px] font-medium border border-slate-700 bg-slate-900 hover:bg-slate-800 text-slate-300 disabled:opacity-40 transition"
+                  >
+                    <RefreshCw className={`w-3 h-3 ${isExtracting ? 'animate-spin text-amber-400' : ''}`} />
+                    <span className="hidden xl:inline">Retry</span>
+                  </button>
+                )}
+                <button
+                  onClick={() => onToggleVerify(cell)}
+                  className={`shrink-0 inline-flex items-center gap-1 px-2 py-1 rounded-md text-[11px] font-semibold border transition ${
+                    cell.verified
+                      ? 'border-emerald-500/50 bg-emerald-500/20 text-emerald-200'
+                      : 'border-slate-700 bg-slate-900 hover:bg-slate-800 text-slate-300'
+                  }`}
+                >
+                  <CheckCircle2 className="w-3.5 h-3.5" />
+                  <span>{cell.verified ? 'Verified' : 'Verify'}</span>
+                </button>
+              </div>
             </div>
 
             {cell.validation_flag === 'mismatch' && (

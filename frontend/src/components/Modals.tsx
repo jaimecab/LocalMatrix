@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
-import { ShieldCheck, ShieldAlert, X } from 'lucide-react';
-import type { AppSettings, TemplateItem } from '../types';
+import { Calculator, Plus, ShieldCheck, ShieldAlert, Trash2, X } from 'lucide-react';
+import type { AppSettings, ColumnItem, TemplateItem, ValidationRule } from '../types';
 
 /* ------------------- New Project Modal ------------------- */
 
@@ -344,6 +344,176 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ settings, onClose,
             className="px-4 py-1.5 rounded-md bg-amber-400 hover:bg-amber-300 text-slate-950 text-xs font-semibold disabled:opacity-50"
           >
             {saving ? 'Saving…' : 'Save Settings'}
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+};
+
+/* ------------------- Audit Formula Rule Builder Modal ------------------- */
+
+const RULE_PRESETS = [
+  { name: 'Invoice Math Audit (with IRPF)', formula_expr: 'subtotal + vat - withholding == total' },
+  { name: 'Simple Invoice Tax Check', formula_expr: 'subtotal + vat == total' },
+  { name: 'Annual-to-Monthly Rent Check', formula_expr: 'annual_value / 12 == monthly_payment' },
+];
+
+interface RulesModalProps {
+  rules: ValidationRule[];
+  columns: ColumnItem[];
+  onClose: () => void;
+  onAddRule: (name: string, formula_expr: string) => Promise<void>;
+  onToggleRule: (ruleId: number, active: boolean) => Promise<void>;
+  onDeleteRule: (ruleId: number) => Promise<void>;
+}
+
+export const RulesModal: React.FC<RulesModalProps> = ({
+  rules,
+  columns,
+  onClose,
+  onAddRule,
+  onToggleRule,
+  onDeleteRule,
+}) => {
+  const [name, setName] = useState('');
+  const [formula, setFormula] = useState('');
+  const [err, setErr] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  const numericCols = columns
+    .filter((c) => c.data_type === 'currency' || c.data_type === 'number')
+    .map((c) => c.name.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, ''));
+
+  const handleSubmit = async () => {
+    setErr(null);
+    setBusy(true);
+    try {
+      await onAddRule(name.trim(), formula.trim());
+      setName('');
+      setFormula('');
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : 'Invalid formula');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-xs flex items-center justify-center p-4">
+      <div className="w-full max-w-xl rounded-xl border border-slate-700 bg-slate-900 shadow-2xl p-5">
+        <div className="flex items-center justify-between mb-4">
+          <div className="flex items-center gap-2">
+            <Calculator className="w-4 h-4 text-amber-400" />
+            <h3 className="text-sm font-semibold text-white">Deterministic Audit Rules (Safe AST)</h3>
+          </div>
+          <button onClick={onClose} className="text-slate-400 hover:text-white">
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+
+        {/* Existing rules */}
+        <div className="space-y-2 mb-4 max-h-48 overflow-auto pr-1">
+          {rules.length === 0 ? (
+            <div className="text-xs text-slate-400 bg-slate-950/60 border border-slate-800 rounded-lg px-3 py-3 italic">
+              No validation rules yet. Add one below to deterministically cross-check numeric columns.
+            </div>
+          ) : (
+            rules.map((r) => (
+              <div
+                key={r.id}
+                className="flex items-center justify-between gap-3 rounded-lg border border-slate-800 bg-slate-950/70 px-3 py-2"
+              >
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <input
+                    type="checkbox"
+                    checked={Boolean(r.active)}
+                    onChange={(e) => onToggleRule(r.id, e.target.checked)}
+                    className="w-3.5 h-3.5 accent-emerald-400 cursor-pointer shrink-0"
+                  />
+                  <div className="min-w-0">
+                    <div className="text-xs font-semibold text-slate-100 truncate">{r.name}</div>
+                    <div className="text-[11px] font-mono text-amber-300/90 truncate">
+                      {r.formula_expr}
+                    </div>
+                  </div>
+                </div>
+                <button
+                  onClick={() => onDeleteRule(r.id)}
+                  title="Delete rule"
+                  className="p-1 rounded hover:bg-rose-500/20 text-slate-500 hover:text-rose-300 transition shrink-0"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            ))
+          )}
+        </div>
+
+        {/* Add new rule */}
+        <div className="border-t border-slate-800 pt-4 space-y-3">
+          <div className="flex items-center justify-between">
+            <span className="text-xs font-semibold text-slate-200">Add New Rule</span>
+            {numericCols.length > 0 && (
+              <span className="text-[10px] text-slate-400 font-mono truncate max-w-[300px]">
+                Vars: {numericCols.join(', ')}
+              </span>
+            )}
+          </div>
+
+          <div className="flex flex-wrap gap-1.5">
+            {RULE_PRESETS.map((p) => (
+              <button
+                key={p.formula_expr}
+                type="button"
+                onClick={() => {
+                  setName(p.name);
+                  setFormula(p.formula_expr);
+                  setErr(null);
+                }}
+                className="px-2 py-1 rounded border border-slate-700 bg-slate-950 hover:border-amber-400/50 text-[10px] font-mono text-slate-300 hover:text-amber-200 transition"
+              >
+                {p.formula_expr}
+              </button>
+            ))}
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+            <input
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+              placeholder="Rule name (e.g., Tax Audit)"
+              className="rounded-md bg-slate-950 border border-slate-700 px-3 py-2 text-xs text-white focus:outline-none focus:ring-2 focus:ring-amber-400/60"
+            />
+            <input
+              value={formula}
+              onChange={(e) => setFormula(e.target.value)}
+              placeholder="subtotal + vat == total"
+              className="rounded-md bg-slate-950 border border-slate-700 px-3 py-2 text-xs font-mono text-white focus:outline-none focus:ring-2 focus:ring-amber-400/60"
+            />
+          </div>
+
+          {err && (
+            <div className="rounded-md border border-rose-500/40 bg-rose-500/10 px-3 py-2 text-xs text-rose-200">
+              {err}
+            </div>
+          )}
+        </div>
+
+        <div className="flex justify-end gap-2 mt-5">
+          <button
+            onClick={onClose}
+            className="px-3 py-1.5 rounded-md text-xs text-slate-300 hover:bg-slate-800"
+          >
+            Close
+          </button>
+          <button
+            onClick={handleSubmit}
+            disabled={busy || !name.trim() || !formula.trim()}
+            className="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-md bg-amber-400 hover:bg-amber-300 text-slate-950 text-xs font-semibold disabled:opacity-40"
+          >
+            <Plus className="w-3.5 h-3.5" />
+            <span>{busy ? 'Checking…' : 'Add & Evaluate Rule'}</span>
           </button>
         </div>
       </div>

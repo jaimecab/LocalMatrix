@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { api } from './api';
 import { MatrixGrid } from './components/MatrixGrid';
-import { AddColumnModal, NewProjectModal, SettingsModal } from './components/Modals';
+import { AddColumnModal, NewProjectModal, RulesModal, SettingsModal } from './components/Modals';
 import { PdfViewer } from './components/PdfViewer';
 import { TopBar } from './components/TopBar';
 import type {
@@ -27,6 +27,7 @@ export const App: React.FC = () => {
   const [showNewProject, setShowNewProject] = useState(false);
   const [showAddColumn, setShowAddColumn] = useState(false);
   const [showSettings, setShowSettings] = useState(false);
+  const [showRules, setShowRules] = useState(false);
 
   const [progress, setProgress] = useState<RunProgress>({
     active: false,
@@ -203,18 +204,60 @@ export const App: React.FC = () => {
     }
   };
 
-  const handleRevalidate = async () => {
+  const handleAddRule = async (name: string, formula_expr: string) => {
     if (!activeProjectId) return;
-    const res = await api.validateProject(activeProjectId);
-    setMatrix((prev) => (prev ? { ...prev, cells: res.cells } : prev));
-    notify('ok', 'Math audit rules re-evaluated');
+    const res = await api.addRule(activeProjectId, { name, formula_expr });
+    setMatrix((prev) =>
+      prev
+        ? {
+            ...prev,
+            validation_rules: [...prev.validation_rules, res.rule],
+            cells: res.cells,
+          }
+        : prev
+    );
+    notify('ok', `Added rule "${name}"`);
   };
 
-  const handleRunExtraction = (force: boolean) => {
+  const handleToggleRule = async (ruleId: number, active: boolean) => {
+    const res = await api.updateRule(ruleId, { active });
+    setMatrix((prev) =>
+      prev
+        ? {
+            ...prev,
+            validation_rules: prev.validation_rules.map((r) =>
+              r.id === ruleId ? res.rule : r
+            ),
+            cells: res.cells,
+          }
+        : prev
+    );
+  };
+
+  const handleDeleteRule = async (ruleId: number) => {
+    const res = await api.deleteRule(ruleId);
+    setMatrix((prev) =>
+      prev
+        ? {
+            ...prev,
+            validation_rules: prev.validation_rules.filter((r) => r.id !== ruleId),
+            cells: res.cells,
+          }
+        : prev
+    );
+    notify('ok', 'Rule removed');
+  };
+
+  const handleRunExtraction = (force: boolean, target?: { docId: number; colId: number }) => {
     if (!activeProjectId || !matrix) return;
     esRef.current?.close();
 
-    const url = `/api/projects/${activeProjectId}/run?force=${force ? 'true' : 'false'}`;
+    const params = new URLSearchParams({ force: force ? 'true' : 'false' });
+    if (target) {
+      params.set('doc_id', String(target.docId));
+      params.set('col_id', String(target.colId));
+    }
+    const url = `/api/projects/${activeProjectId}/run?${params.toString()}`;
     const es = new EventSource(url);
     esRef.current = es;
 
@@ -339,7 +382,7 @@ export const App: React.FC = () => {
           onOpenAddColumn={() => setShowAddColumn(true)}
           onDeleteColumn={handleDeleteColumn}
           onUpdateCellValue={handleUpdateCellValue}
-          onRevalidate={handleRevalidate}
+          onOpenRules={() => setShowRules(true)}
           onRerunAll={() => handleRunExtraction(true)}
           onLoadDemo={handleLoadDemo}
         />
@@ -348,7 +391,14 @@ export const App: React.FC = () => {
           document={selectedDoc}
           column={selectedCol}
           cell={selectedCell}
+          isExtracting={Boolean(
+            progress.active &&
+              selectedDocId &&
+              selectedColId &&
+              progress.currentKey === `${selectedDocId}:${selectedColId}`
+          )}
           onToggleVerify={handleToggleVerify}
+          onRerunCell={(docId, colId) => handleRunExtraction(true, { docId, colId })}
         />
       </main>
 
@@ -362,6 +412,16 @@ export const App: React.FC = () => {
       )}
       {showAddColumn && (
         <AddColumnModal onClose={() => setShowAddColumn(false)} onAdd={handleAddColumn} />
+      )}
+      {showRules && (
+        <RulesModal
+          rules={matrix?.validation_rules ?? []}
+          columns={matrix?.columns ?? []}
+          onClose={() => setShowRules(false)}
+          onAddRule={handleAddRule}
+          onToggleRule={handleToggleRule}
+          onDeleteRule={handleDeleteRule}
+        />
       )}
       {showSettings && settings && (
         <SettingsModal

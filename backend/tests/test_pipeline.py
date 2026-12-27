@@ -180,3 +180,62 @@ def test_api_crud_and_air_gap_block(isolated_env):
     # Export endpoints
     assert client.get(f"/api/projects/{pid}/export/xlsx").status_code == 200
     assert client.get(f"/api/projects/{pid}/export/csv").status_code == 200
+
+
+def test_all_six_templates_available(isolated_env):
+    client = TestClient(main.app)
+    res = client.get("/api/templates")
+    assert res.status_code == 200
+    ids = {t["id"] for t in res.json()["templates"]}
+    assert {"contracts", "invoices", "quotes", "resumes", "real_estate", "papers"} <= ids
+
+
+def test_formula_syntax_security_and_rule_crud(isolated_env):
+    from app.validator import validate_formula_syntax
+
+    ok, _ = validate_formula_syntax("subtotal + vat - withholding == total")
+    assert ok is True
+    ok, _ = validate_formula_syntax("annual_value / 12 == monthly_payment")
+    assert ok is True
+
+    # Reject unsafe / malformed expressions
+    for bad in [
+        "",
+        "subtotal + vat",
+        "__import__('os').system('echo hi') == total",
+        "a == b == c",
+        "subtotal + vat == 100",
+        "subtotal + == total",
+    ]:
+        valid, msg = validate_formula_syntax(bad)
+        assert valid is False, f"Should reject unsafe/bad formula: {bad}"
+        assert msg
+
+    client = TestClient(main.app)
+    pid = client.post("/api/projects", json={"name": "Rule CRUD", "template_id": "custom"}).json()["id"]
+
+    # Reject unsafe rule via API
+    r_bad = client.post(
+        f"/api/projects/{pid}/rules",
+        json={"name": "Evil", "formula_expr": "__import__('os').system('id') == total"},
+    )
+    assert r_bad.status_code == 400
+
+    # Create valid rule
+    r_add = client.post(
+        f"/api/projects/{pid}/rules",
+        json={"name": "Tax Check", "formula_expr": "subtotal + vat == total"},
+    )
+    assert r_add.status_code == 200
+    rid = r_add.json()["rule"]["id"]
+
+    # Toggle inactive
+    r_patch = client.patch(f"/api/rules/{rid}", json={"active": False})
+    assert r_patch.status_code == 200
+    assert r_patch.json()["rule"]["active"] == 0
+
+    # Delete
+    r_del = client.delete(f"/api/rules/{rid}")
+    assert r_del.status_code == 200
+    assert r_del.json()["deleted"] == rid
+

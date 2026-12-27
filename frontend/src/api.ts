@@ -73,6 +73,32 @@ export const api = {
     jsonFetch<{ results: unknown[]; cells: CellItem[] }>(`/api/projects/${projectId}/validate`, {
       method: 'POST',
     }),
+  addRule: (projectId: number, payload: { name: string; formula_expr: string }) =>
+    jsonFetch<{ rule: { id: number; project_id: number; name: string; formula_expr: string; active: number }; results: unknown[]; cells: CellItem[] }>(
+      `/api/projects/${projectId}/rules`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      }
+    ),
+  updateRule: (
+    ruleId: number,
+    payload: { name?: string; formula_expr?: string; active?: boolean }
+  ) =>
+    jsonFetch<{ rule: { id: number; project_id: number; name: string; formula_expr: string; active: number }; results: unknown[]; cells: CellItem[] }>(
+      `/api/rules/${ruleId}`,
+      {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      }
+    ),
+  deleteRule: (ruleId: number) =>
+    jsonFetch<{ deleted: number; results: unknown[]; cells: CellItem[] }>(
+      `/api/rules/${ruleId}`,
+      { method: 'DELETE' }
+    ),
   exportXlsxUrl: (projectId: number) => `/api/projects/${projectId}/export/xlsx`,
   exportCsvUrl: (projectId: number) => `/api/projects/${projectId}/export/csv`,
   pdfUrl: (docId: number) => `/api/documents/${docId}/pdf`,

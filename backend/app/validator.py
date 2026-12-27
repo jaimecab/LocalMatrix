@@ -74,6 +74,50 @@ def _extract_names(node: ast.AST) -> list[str]:
     return [n.id for n in ast.walk(node) if isinstance(n, ast.Name)]
 
 
+def _validate_ast_node(node: ast.AST) -> None:
+    """Whitelist strictly safe arithmetic AST nodes (no calls, attributes, subscripts, etc.)."""
+    if isinstance(node, ast.Expression):
+        _validate_ast_node(node.body)
+    elif isinstance(node, ast.Constant):
+        if not isinstance(node.value, (int, float)) or isinstance(node.value, bool):
+            raise ValueError(f"Only numeric constants are allowed (got {type(node.value).__name__}).")
+    elif isinstance(node, ast.Name):
+        return
+    elif isinstance(node, ast.BinOp) and type(node.op) in OPS:
+        _validate_ast_node(node.left)
+        _validate_ast_node(node.right)
+    elif isinstance(node, ast.UnaryOp) and type(node.op) in OPS:
+        _validate_ast_node(node.operand)
+    else:
+        raise ValueError(f"Unsupported or unsafe expression element: {type(node).__name__}")
+
+
+def validate_formula_syntax(expr: str) -> tuple[bool, str]:
+    """Validate a cross-column arithmetic assertion like 'subtotal + vat - withholding == total'."""
+    cleaned = (expr or "").strip()
+    if not cleaned:
+        return False, "Formula cannot be empty."
+    if cleaned.count("==") != 1:
+        return False, "Formula must contain exactly one '==' comparison (e.g., subtotal + vat == total)."
+    lhs_str, rhs_str = cleaned.split("==", 1)
+    lhs_str = lhs_str.strip()
+    rhs_str = rhs_str.strip()
+    if not lhs_str or not rhs_str:
+        return False, "Both sides of '==' must be non-empty arithmetic expressions."
+    try:
+        lhs_ast = ast.parse(lhs_str, mode="eval")
+        rhs_ast = ast.parse(rhs_str, mode="eval")
+        _validate_ast_node(lhs_ast)
+        _validate_ast_node(rhs_ast)
+    except SyntaxError as exc:
+        return False, f"Syntax error in formula: {exc.msg}"
+    except ValueError as exc:
+        return False, str(exc)
+    if not _extract_names(rhs_ast):
+        return False, "Right-hand side must reference a target column name (e.g., == total)."
+    return True, ""
+
+
 def evaluate_project_validations(
     conn: sqlite3.Connection,
     project_id: int,
