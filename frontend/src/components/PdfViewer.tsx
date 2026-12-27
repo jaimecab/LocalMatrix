@@ -12,7 +12,7 @@ import {
   ZoomOut,
   Quote,
 } from 'lucide-react';
-import type { CellItem, ColumnItem, DocumentItem } from '../types';
+import type { BlockItem, CellItem, ColumnItem, DocumentItem } from '../types';
 import { api } from '../api';
 
 // Bundle worker locally — ZERO external CDN requests (100% air-gap safe)
@@ -46,15 +46,45 @@ export const PdfViewer: React.FC<PdfViewerProps> = ({
   const [canvasSize, setCanvasSize] = useState({ width: 0, height: 0 });
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [textBlocks, setTextBlocks] = useState<BlockItem[]>([]);
 
-  // Load PDF document when docItem changes
+  const isPdf = Boolean(docItem?.filename.toLowerCase().endsWith('.pdf'));
+
+  // Load PDF or structured text/DOCX blocks when docItem changes
   useEffect(() => {
     let cancelled = false;
     if (!docItem) {
       pdfRef.current = null;
       setNumPages(0);
+      setTextBlocks([]);
       return;
     }
+    if (!isPdf) {
+      pdfRef.current = null;
+      setNumPages(1);
+      setPageNo(1);
+      setLoading(true);
+      setError(null);
+      api
+        .getDocumentBlocks(docItem.id)
+        .then((res) => {
+          if (!cancelled) {
+            setTextBlocks(res.blocks);
+            setLoading(false);
+          }
+        })
+        .catch((err) => {
+          if (!cancelled) {
+            setError(err instanceof Error ? err.message : 'Failed to load document blocks');
+            setLoading(false);
+          }
+        });
+      return () => {
+        cancelled = true;
+      };
+    }
+
+    setTextBlocks([]);
     setLoading(true);
     setError(null);
     const task = pdfjsLib.getDocument(api.pdfUrl(docItem.id));
@@ -81,7 +111,7 @@ export const PdfViewer: React.FC<PdfViewerProps> = ({
       cancelled = true;
       task.destroy().catch(() => {});
     };
-  }, [docItem?.id]);
+  }, [docItem?.id, isPdf]);
 
   // Jump automatically to the cited page when clicking a different cell
   useEffect(() => {
@@ -261,7 +291,7 @@ export const PdfViewer: React.FC<PdfViewerProps> = ({
         </div>
       </div>
 
-      {/* PDF Canvas Area */}
+      {/* PDF or DOCX/TXT Canvas Area */}
       <div
         ref={containerRef}
         className="flex-1 overflow-auto bg-slate-950/60 p-4 flex justify-center items-start"
@@ -273,6 +303,32 @@ export const PdfViewer: React.FC<PdfViewerProps> = ({
         ) : error ? (
           <div className="text-xs text-rose-300 bg-rose-500/10 border border-rose-500/30 rounded-lg px-4 py-3">
             {error}
+          </div>
+        ) : !isPdf ? (
+          <div className="w-full max-w-2xl bg-slate-900 border border-slate-800 rounded-lg p-5 space-y-2.5 shadow-xl">
+            <div className="text-[10px] font-semibold uppercase tracking-wider text-slate-400 pb-2 border-b border-slate-800">
+              {docItem.filename} · {docItem.parser_engine.toUpperCase()} Blocks ({textBlocks.length})
+            </div>
+            {loading ? (
+              <div className="text-xs text-slate-400">Loading blocks…</div>
+            ) : (
+              textBlocks.map((b) => {
+                const q = (cell?.quote || '').trim().toLowerCase();
+                const hit = q.length >= 4 && b.text.toLowerCase().includes(q.slice(0, Math.min(q.length, 28)));
+                return (
+                  <p
+                    key={b.id}
+                    className={`text-xs leading-relaxed rounded px-2.5 py-1.5 border ${
+                      hit
+                        ? 'bg-amber-400/15 border-amber-400/60 text-amber-50'
+                        : 'border-transparent text-slate-300'
+                    }`}
+                  >
+                    {b.text}
+                  </p>
+                );
+              })
+            )}
           </div>
         ) : (
           <div className="relative inline-block shadow-2xl shadow-black/70 rounded overflow-hidden bg-white">

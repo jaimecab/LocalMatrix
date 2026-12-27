@@ -8,7 +8,9 @@ import {
 import {
   AlertTriangle,
   CheckCircle2,
+  FileJson,
   FileText,
+  GitCompareArrows,
   Loader2,
   Plus,
   RefreshCw,
@@ -40,6 +42,8 @@ interface MatrixGridProps {
   onDeleteColumn: (colId: number) => void;
   onUpdateCellValue: (cellId: number, value: string) => void;
   onOpenRules: () => void;
+  onOpenCompare: () => void;
+  onOpenTemplates: () => void;
   onRerunAll: () => void;
   onLoadDemo: (pack: 'contracts' | 'invoices') => void;
 }
@@ -76,6 +80,8 @@ export const MatrixGrid: React.FC<MatrixGridProps> = ({
   onDeleteColumn,
   onUpdateCellValue,
   onOpenRules,
+  onOpenCompare,
+  onOpenTemplates,
   onRerunAll,
   onLoadDemo,
 }) => {
@@ -386,8 +392,9 @@ export const MatrixGrid: React.FC<MatrixGridProps> = ({
   const handleDrop = (e: React.DragEvent) => {
     e.preventDefault();
     setDragging(false);
+    const allowed = ['.pdf', '.docx', '.txt', '.md'];
     const files = Array.from(e.dataTransfer.files).filter((f) =>
-      f.name.toLowerCase().endsWith('.pdf')
+      allowed.some((ext) => f.name.toLowerCase().endsWith(ext))
     );
     if (files.length > 0) onUploadFiles(files);
   };
@@ -410,7 +417,7 @@ export const MatrixGrid: React.FC<MatrixGridProps> = ({
           <input
             ref={fileInputRef}
             type="file"
-            accept=".pdf,application/pdf"
+            accept=".pdf,.docx,.txt,.md,application/pdf"
             multiple
             hidden
             onChange={(e) => {
@@ -421,17 +428,35 @@ export const MatrixGrid: React.FC<MatrixGridProps> = ({
           />
           <button
             onClick={() => fileInputRef.current?.click()}
+            title="Upload PDF, DOCX, TXT, or Markdown files"
             className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs font-medium text-slate-200 transition"
           >
             <Upload className="w-3.5 h-3.5 text-amber-400" />
-            <span>Upload PDFs</span>
+            <span>Upload</span>
           </button>
           <button
             onClick={onOpenAddColumn}
-            className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs font-medium text-slate-200 transition"
+            className="inline-flex items-center gap-1 px-2 py-1 rounded bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs font-medium text-slate-200 transition"
           >
             <Plus className="w-3.5 h-3.5" />
-            <span>Add Column</span>
+            <span className="hidden xl:inline">Column</span>
+          </button>
+          <button
+            onClick={onOpenCompare}
+            disabled={documents.length < 2}
+            title="Compare 2–4 documents side-by-side"
+            className="inline-flex items-center gap-1 px-2 py-1 rounded bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs font-medium text-slate-200 disabled:opacity-40 transition"
+          >
+            <GitCompareArrows className="w-3.5 h-3.5 text-indigo-300" />
+            <span className="hidden sm:inline">Compare</span>
+          </button>
+          <button
+            onClick={onOpenTemplates}
+            title="Import / export shareable .localmatrix.json templates"
+            className="inline-flex items-center gap-1 px-2 py-1 rounded bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs font-medium text-slate-200 transition"
+          >
+            <FileJson className="w-3.5 h-3.5 text-emerald-300" />
+            <span className="hidden 2xl:inline">Templates</span>
           </button>
           <button
             onClick={onOpenRules}

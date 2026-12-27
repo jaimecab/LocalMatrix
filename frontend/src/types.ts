@@ -99,3 +99,38 @@ export interface RunProgress {
   currentKey: string | null;
   model: string;
 }
+
+export interface BlockItem {
+  id: number;
+  page_no: number;
+  block_idx: number;
+  text: string;
+  x0: number;
+  y0: number;
+  x1: number;
+  y1: number;
+}
+
+export interface CompareRow {
+  col_id: number;
+  name: string;
+  data_type: string;
+  differs: boolean;
+  min_doc_id: number | null;
+  max_doc_id: number | null;
+  cells_by_doc: Record<string, CellItem | null>;
+}
+
+export interface CompareResponse {
+  documents: DocumentItem[];
+  rows: CompareRow[];
+}
+
+export interface TemplatePackPayload {
+  schema_version?: number;
+  name: string;
+  description?: string;
+  mode?: 'replace' | 'append';
+  columns: Array<{ name: string; prompt: string; data_type: string }>;
+  validation_rules?: Array<{ name: string; formula_expr: string }>;
+}

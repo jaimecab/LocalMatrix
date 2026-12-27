@@ -1,7 +1,14 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { api } from './api';
 import { MatrixGrid } from './components/MatrixGrid';
-import { AddColumnModal, NewProjectModal, RulesModal, SettingsModal } from './components/Modals';
+import {
+  AddColumnModal,
+  CompareModal,
+  NewProjectModal,
+  RulesModal,
+  SettingsModal,
+  TemplatePackModal,
+} from './components/Modals';
 import { PdfViewer } from './components/PdfViewer';
 import { TopBar } from './components/TopBar';
 import type {
@@ -28,6 +35,8 @@ export const App: React.FC = () => {
   const [showAddColumn, setShowAddColumn] = useState(false);
   const [showSettings, setShowSettings] = useState(false);
   const [showRules, setShowRules] = useState(false);
+  const [showCompare, setShowCompare] = useState(false);
+  const [showTemplates, setShowTemplates] = useState(false);
 
   const [progress, setProgress] = useState<RunProgress>({
     active: false,
@@ -383,6 +392,8 @@ export const App: React.FC = () => {
           onDeleteColumn={handleDeleteColumn}
           onUpdateCellValue={handleUpdateCellValue}
           onOpenRules={() => setShowRules(true)}
+          onOpenCompare={() => setShowCompare(true)}
+          onOpenTemplates={() => setShowTemplates(true)}
           onRerunAll={() => handleRunExtraction(true)}
           onLoadDemo={handleLoadDemo}
         />
@@ -421,6 +432,29 @@ export const App: React.FC = () => {
           onAddRule={handleAddRule}
           onToggleRule={handleToggleRule}
           onDeleteRule={handleDeleteRule}
+        />
+      )}
+      {showCompare && activeProjectId && matrix && (
+        <CompareModal
+          projectId={activeProjectId}
+          documents={matrix.documents}
+          onClose={() => setShowCompare(false)}
+          onJumpToCell={(docId, colId) => {
+            setSelectedDocId(docId);
+            setSelectedColId(colId);
+          }}
+        />
+      )}
+      {showTemplates && activeProjectId && matrix && (
+        <TemplatePackModal
+          projectId={activeProjectId}
+          projectName={matrix.project.name}
+          onClose={() => setShowTemplates(false)}
+          onImported={async () => {
+            await refreshProjects();
+            await loadMatrix(activeProjectId);
+            notify('ok', 'Template pack imported');
+          }}
         />
       )}
       {showSettings && settings && (

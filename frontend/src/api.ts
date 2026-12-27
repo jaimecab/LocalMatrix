@@ -1,10 +1,14 @@
 import type {
   AppSettings,
+  BlockItem,
   CellItem,
   ColumnItem,
+  CompareResponse,
+  DocumentItem,
   MatrixPayload,
   ProjectSummary,
   TemplateItem,
+  TemplatePackPayload,
 } from './types';
 
 async function jsonFetch<T>(url: string, init?: RequestInit): Promise<T> {
@@ -98,6 +102,22 @@ export const api = {
     jsonFetch<{ deleted: number; results: unknown[]; cells: CellItem[] }>(
       `/api/rules/${ruleId}`,
       { method: 'DELETE' }
+    ),
+  getDocumentBlocks: (docId: number) =>
+    jsonFetch<{ document: DocumentItem; blocks: BlockItem[] }>(`/api/documents/${docId}/blocks`),
+  compareDocuments: (projectId: number, docIds: number[]) =>
+    jsonFetch<CompareResponse>(
+      `/api/projects/${projectId}/compare?doc_ids=${docIds.join(',')}`
+    ),
+  exportTemplateUrl: (projectId: number) => `/api/projects/${projectId}/template-pack`,
+  importTemplatePack: (projectId: number, payload: TemplatePackPayload) =>
+    jsonFetch<{ imported: string; columns: ColumnItem[]; validation_rules: unknown[] }>(
+      `/api/projects/${projectId}/template-pack`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      }
     ),
   exportXlsxUrl: (projectId: number) => `/api/projects/${projectId}/export/xlsx`,
   exportCsvUrl: (projectId: number) => `/api/projects/${projectId}/export/csv`,

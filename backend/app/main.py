@@ -35,7 +35,7 @@ from .db import (
 )
 from .exporter import export_project_csv, export_project_xlsx
 from .llm import extract_cell, list_ollama_models
-from .parser import docling_available, parse_pdf
+from .parser import docling_available, parse_document
 from .retrieval import select_relevant_blocks
 from .templates import get_template, list_templates
 from .validator import evaluate_project_validations, parse_number, validate_formula_syntax
@@ -50,7 +50,7 @@ async def lifespan(_app: FastAPI):
 
 app = FastAPI(
     title="LocalMatrix",
-    version="0.2.0",
+    version="0.3.0",
     description="Open-source, air-gapped tabular document review with exact visual PDF citations.",
     lifespan=lifespan,
 )
@@ -113,6 +113,26 @@ class ValidationRuleUpdate(BaseModel):
     active: bool | None = None
 
 
+class TemplatePackColumn(BaseModel):
+    name: str
+    prompt: str
+    data_type: str = "text"
+
+
+class TemplatePackRule(BaseModel):
+    name: str
+    formula_expr: str
+
+
+class TemplatePackPayload(BaseModel):
+    schema_version: int = 1
+    name: str
+    description: str = ""
+    mode: str = "replace"  # 'replace' or 'append'
+    columns: list[TemplatePackColumn]
+    validation_rules: list[TemplatePackRule] = []
+
+
 # ------------------------- Internal Helpers ------------------------- #
 
 def _safe_filename(name: str) -> str:
@@ -121,8 +141,11 @@ def _safe_filename(name: str) -> str:
     return cleaned or "document.pdf"
 
 
+SUPPORTED_EXTENSIONS = {".pdf", ".docx", ".txt", ".md"}
+
+
 def _ingest_pdf(conn, project_id: int, filename: str, dest_path: Path, parser_engine: str) -> dict[str, Any]:
-    parsed = parse_pdf(dest_path, engine=parser_engine)
+    parsed = parse_document(dest_path, engine=parser_engine)
     now = utc_now()
     cur = conn.execute(
         "INSERT INTO documents (project_id, filename, filepath, sha256, page_count, parser_engine, status, created_at) "
@@ -423,7 +446,10 @@ async def api_upload_documents(project_id: int, files: list[UploadFile] = File(.
 
     ingested = []
     for f in files:
-        if not f.filename or not f.filename.lower().endswith(".pdf"):
+        if not f.filename:
+            continue
+        suffix = Path(f.filename).suffix.lower()
+        if suffix not in SUPPORTED_EXTENSIONS:
             continue
         safe = _safe_filename(f.filename)
         dest = UPLOAD_DIR / f"{project_id}_{uuid.uuid4().hex[:8]}_{safe}"
@@ -433,8 +459,27 @@ async def api_upload_documents(project_id: int, files: list[UploadFile] = File(.
             ingested.append(_ingest_pdf(conn, project_id, safe, dest, parser_engine))
 
     if not ingested:
-        raise HTTPException(status_code=400, detail="Please upload at least one valid PDF file.")
+        raise HTTPException(
+            status_code=400,
+            detail="Please upload at least one supported file (.pdf, .docx, .txt, .md).",
+        )
     return {"documents": ingested}
+
+
+@app.get("/api/documents/{doc_id}/blocks")
+def api_document_blocks(doc_id: int):
+    with get_conn() as conn:
+        doc = conn.execute(
+            "SELECT id, project_id, filename, page_count, parser_engine FROM documents WHERE id=?",
+            (doc_id,),
+        ).fetchone()
+        if not doc:
+            raise HTTPException(status_code=404, detail="Document not found.")
+        blocks = conn.execute(
+            "SELECT id, page_no, block_idx, text, x0, y0, x1, y1 FROM blocks WHERE doc_id=? ORDER BY block_idx ASC",
+            (doc_id,),
+        ).fetchall()
+    return {"document": dict(doc), "blocks": [dict(b) for b in blocks]}
 
 
 @app.delete("/api/documents/{doc_id}")
@@ -797,6 +842,140 @@ async def api_run_extraction(
 
 
 # ------------------------- Exports ------------------------- #
+
+@app.get("/api/projects/{project_id}/compare")
+def api_compare_documents(project_id: int, doc_ids: str = Query(...)):
+    ids = [int(x.strip()) for x in doc_ids.split(",") if x.strip().isdigit()]
+    ids = list(dict.fromkeys(ids))[:4]
+    if len(ids) < 2:
+        raise HTTPException(status_code=400, detail="Select at least 2 documents to compare.")
+
+    with get_conn() as conn:
+        placeholders = ",".join("?" for _ in ids)
+        docs = conn.execute(
+            f"SELECT id, filename, page_count, parser_engine FROM documents WHERE project_id=? AND id IN ({placeholders})",
+            (project_id, *ids),
+        ).fetchall()
+        doc_map = {int(d["id"]): dict(d) for d in docs}
+        ordered_docs = [doc_map[i] for i in ids if i in doc_map]
+        if len(ordered_docs) < 2:
+            raise HTTPException(status_code=404, detail="Selected documents not found in project.")
+
+        cols = conn.execute(
+            "SELECT id, name, data_type FROM columns WHERE project_id=? ORDER BY position ASC, id ASC",
+            (project_id,),
+        ).fetchall()
+        cell_rows = conn.execute(
+            f"SELECT * FROM cells WHERE doc_id IN ({placeholders})", ids
+        ).fetchall()
+        cell_map = {(int(r["doc_id"]), int(r["col_id"])): _serialize_cell(r) for r in cell_rows}
+
+    rows = []
+    for c in cols:
+        cid = int(c["id"])
+        cells_by_doc = {}
+        norm_texts = set()
+        nums: list[tuple[int, float]] = []
+        for d in ordered_docs:
+            did = int(d["id"])
+            cell = cell_map.get((did, cid))
+            cells_by_doc[str(did)] = cell
+            txt = (cell["value"].strip().lower() if cell else "")
+            norm_texts.add(txt)
+            if cell and cell["normalized_number"] is not None:
+                nums.append((did, float(cell["normalized_number"])))
+        differs = len(norm_texts) > 1
+        min_doc_id = min(nums, key=lambda x: x[1])[0] if len(nums) >= 2 and len({n[1] for n in nums}) > 1 else None
+        max_doc_id = max(nums, key=lambda x: x[1])[0] if len(nums) >= 2 and len({n[1] for n in nums}) > 1 else None
+        rows.append(
+            {
+                "col_id": cid,
+                "name": str(c["name"]),
+                "data_type": str(c["data_type"]),
+                "differs": differs,
+                "min_doc_id": min_doc_id,
+                "max_doc_id": max_doc_id,
+                "cells_by_doc": cells_by_doc,
+            }
+        )
+    return {"documents": ordered_docs, "rows": rows}
+
+
+@app.get("/api/projects/{project_id}/template-pack")
+def api_export_template_pack(project_id: int):
+    with get_conn() as conn:
+        project = conn.execute("SELECT id, name, template_id FROM projects WHERE id=?", (project_id,)).fetchone()
+        if not project:
+            raise HTTPException(status_code=404, detail="Project not found.")
+        cols = conn.execute(
+            "SELECT name, prompt, data_type FROM columns WHERE project_id=? ORDER BY position ASC, id ASC",
+            (project_id,),
+        ).fetchall()
+        rules = conn.execute(
+            "SELECT name, formula_expr FROM validation_rules WHERE project_id=? AND active=1 ORDER BY id ASC",
+            (project_id,),
+        ).fetchall()
+    pack = {
+        "schema_version": 1,
+        "name": str(project["name"]),
+        "description": f"Shareable LocalMatrix extraction template exported from '{project['name']}'.",
+        "columns": [dict(c) for c in cols],
+        "validation_rules": [dict(r) for r in rules],
+    }
+    slug = re.sub(r"[^a-zA-Z0-9_-]+", "_", str(project["name"])).strip("_").lower() or "template"
+    return Response(
+        content=json.dumps(pack, indent=2, ensure_ascii=False).encode("utf-8"),
+        media_type="application/json",
+        headers={"Content-Disposition": f'attachment; filename="{slug}.localmatrix.json"'},
+    )
+
+
+@app.post("/api/projects/{project_id}/template-pack")
+def api_import_template_pack(project_id: int, payload: TemplatePackPayload):
+    if not payload.columns:
+        raise HTTPException(status_code=400, detail="Template pack must include at least one column.")
+    for r in payload.validation_rules:
+        ok, err = validate_formula_syntax(r.formula_expr)
+        if not ok:
+            raise HTTPException(status_code=400, detail=f"Invalid rule '{r.name}': {err}")
+
+    with get_conn() as conn:
+        if not conn.execute("SELECT id FROM projects WHERE id=?", (project_id,)).fetchone():
+            raise HTTPException(status_code=404, detail="Project not found.")
+        if payload.mode == "replace":
+            conn.execute("DELETE FROM columns WHERE project_id=?", (project_id,))
+            conn.execute("DELETE FROM validation_rules WHERE project_id=?", (project_id,))
+            start_pos = 0
+        else:
+            start_pos = int(
+                conn.execute(
+                    "SELECT COALESCE(MAX(position), -1) + 1 AS m FROM columns WHERE project_id=?",
+                    (project_id,),
+                ).fetchone()["m"]
+            )
+        for offset, col in enumerate(payload.columns):
+            conn.execute(
+                "INSERT INTO columns (project_id, name, prompt, data_type, position) VALUES (?, ?, ?, ?, ?)",
+                (project_id, col.name.strip(), col.prompt.strip(), col.data_type, start_pos + offset),
+            )
+        for r in payload.validation_rules:
+            conn.execute(
+                "INSERT INTO validation_rules (project_id, name, formula_expr, active) VALUES (?, ?, ?, 1)",
+                (project_id, r.name.strip(), r.formula_expr.strip()),
+            )
+        evaluate_project_validations(conn, project_id)
+        cols = conn.execute(
+            "SELECT * FROM columns WHERE project_id=? ORDER BY position ASC, id ASC", (project_id,)
+        ).fetchall()
+        rules = conn.execute(
+            "SELECT * FROM validation_rules WHERE project_id=?", (project_id,)
+        ).fetchall()
+    return {
+        "imported": payload.name,
+        "columns": [dict(c) for c in cols],
+        "validation_rules": [dict(r) for r in rules],
+    }
+
 
 @app.get("/api/projects/{project_id}/export/xlsx")
 def api_export_xlsx(project_id: int):

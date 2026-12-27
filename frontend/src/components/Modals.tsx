@@ -1,6 +1,26 @@
-import React, { useState } from 'react';
-import { Calculator, Plus, ShieldCheck, ShieldAlert, Trash2, X } from 'lucide-react';
-import type { AppSettings, ColumnItem, TemplateItem, ValidationRule } from '../types';
+import React, { useEffect, useState } from 'react';
+import {
+  Calculator,
+  Download,
+  FileJson,
+  GitCompareArrows,
+  Plus,
+  ShieldCheck,
+  ShieldAlert,
+  Trash2,
+  Upload,
+  X,
+} from 'lucide-react';
+import type {
+  AppSettings,
+  ColumnItem,
+  CompareResponse,
+  DocumentItem,
+  TemplateItem,
+  TemplatePackPayload,
+  ValidationRule,
+} from '../types';
+import { api } from '../api';
 
 /* ------------------- New Project Modal ------------------- */
 
@@ -515,6 +535,319 @@ export const RulesModal: React.FC<RulesModalProps> = ({
             <Plus className="w-3.5 h-3.5" />
             <span>{busy ? 'Checking…' : 'Add & Evaluate Rule'}</span>
           </button>
+        </div>
+      </div>
+    </div>
+  );
+};
+
+/* ------------------- Side-by-Side Document Compare Modal ------------------- */
+
+interface CompareModalProps {
+  projectId: number;
+  documents: DocumentItem[];
+  onClose: () => void;
+  onJumpToCell: (docId: number, colId: number) => void;
+}
+
+export const CompareModal: React.FC<CompareModalProps> = ({
+  projectId,
+  documents,
+  onClose,
+  onJumpToCell,
+}) => {
+  const [selectedIds, setSelectedIds] = useState<number[]>(() =>
+    documents.slice(0, 3).map((d) => d.id)
+  );
+  const [data, setData] = useState<CompareResponse | null>(null);
+  const [onlyDiffs, setOnlyDiffs] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (selectedIds.length < 2) {
+      setData(null);
+      return;
+    }
+    let cancelled = false;
+    setErr(null);
+    api
+      .compareDocuments(projectId, selectedIds)
+      .then((res) => {
+        if (!cancelled) setData(res);
+      })
+      .catch((e) => {
+        if (!cancelled) setErr(e instanceof Error ? e.message : 'Compare failed');
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [projectId, selectedIds]);
+
+  const toggleDoc = (id: number) => {
+    setSelectedIds((prev) => {
+      if (prev.includes(id)) {
+        return prev.length > 2 ? prev.filter((x) => x !== id) : prev;
+      }
+      if (prev.length >= 4) return [...prev.slice(1), id];
+      return [...prev, id];
+    });
+  };
+
+  const rows = (data?.rows ?? []).filter((r) => (!onlyDiffs ? true : r.differs));
+
+  return (
+    <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-xs flex items-center justify-center p-4">
+      <div className="w-full max-w-6xl max-h-[86vh] rounded-xl border border-slate-700 bg-slate-900 shadow-2xl flex flex-col overflow-hidden">
+        <div className="px-5 py-3.5 border-b border-slate-800 flex items-center justify-between gap-3">
+          <div className="flex items-center gap-2">
+            <GitCompareArrows className="w-4 h-4 text-amber-400" />
+            <h3 className="text-sm font-semibold text-white">
+              Side-by-Side Document Comparison
+            </h3>
+            <span className="text-[11px] text-slate-400">
+              (click any cell to jump to its source citation)
+            </span>
+          </div>
+          <div className="flex items-center gap-3">
+            <label className="inline-flex items-center gap-1.5 text-xs text-slate-300 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={onlyDiffs}
+                onChange={(e) => setOnlyDiffs(e.target.checked)}
+                className="accent-amber-400"
+              />
+              <span>Diffs only</span>
+            </label>
+            <button onClick={onClose} className="text-slate-400 hover:text-white">
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+        </div>
+
+        {/* Document Picker Pills */}
+        <div className="px-5 py-2.5 border-b border-slate-800/80 bg-slate-950/60 flex flex-wrap items-center gap-1.5">
+          <span className="text-[10px] font-semibold uppercase tracking-wider text-slate-500 mr-1">
+            Compare (2–4):
+          </span>
+          {documents.map((d) => {
+            const active = selectedIds.includes(d.id);
+            return (
+              <button
+                key={d.id}
+                onClick={() => toggleDoc(d.id)}
+                className={`px-2.5 py-1 rounded-md text-[11px] font-medium border transition truncate max-w-[210px] ${
+                  active
+                    ? 'border-amber-400/60 bg-amber-400/15 text-amber-200'
+                    : 'border-slate-800 bg-slate-900 text-slate-400 hover:text-slate-200'
+                }`}
+              >
+                {d.filename}
+              </button>
+            );
+          })}
+        </div>
+
+        {/* Transposed Diff Table */}
+        <div className="flex-1 overflow-auto p-4">
+          {err ? (
+            <div className="text-xs text-rose-300 bg-rose-500/10 border border-rose-500/30 rounded-lg p-3">
+              {err}
+            </div>
+          ) : !data ? (
+            <div className="text-xs text-slate-400 p-4">Select at least 2 documents…</div>
+          ) : (
+            <table className="w-full border-collapse text-left text-xs">
+              <thead>
+                <tr className="border-b border-slate-700">
+                  <th className="py-2.5 px-3 text-[11px] uppercase tracking-wider text-slate-400 font-semibold w-[190px]">
+                    Field
+                  </th>
+                  {data.documents.map((d) => (
+                    <th
+                      key={d.id}
+                      className="py-2.5 px-3 text-[11px] font-semibold text-white border-l border-slate-800"
+                    >
+                      <div className="truncate max-w-[240px]" title={d.filename}>
+                        {d.filename}
+                      </div>
+                      <div className="text-[10px] font-normal text-slate-500">
+                        {d.page_count}p · {d.parser_engine.toUpperCase()}
+                      </div>
+                    </th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-800/80">
+                {rows.map((row) => (
+                  <tr key={row.col_id} className={row.differs ? 'bg-slate-950/60' : 'opacity-75'}>
+                    <td className="py-2.5 px-3 align-top">
+                      <div className="flex items-center gap-1.5">
+                        <span className="font-semibold text-slate-200">{row.name}</span>
+                        {row.differs && (
+                          <span className="px-1.5 py-0.5 rounded text-[9px] font-bold bg-amber-400/20 text-amber-300 border border-amber-400/40">
+                            DIFF
+                          </span>
+                        )}
+                      </div>
+                      <div className="text-[10px] text-slate-500 mt-0.5">{row.data_type}</div>
+                    </td>
+                    {data.documents.map((d) => {
+                      const cell = row.cells_by_doc[String(d.id)];
+                      const isMin = row.min_doc_id === d.id;
+                      const isMax = row.max_doc_id === d.id;
+                      return (
+                        <td
+                          key={d.id}
+                          onClick={() => {
+                            if (cell) {
+                              onJumpToCell(d.id, row.col_id);
+                              onClose();
+                            }
+                          }}
+                          className={`py-2.5 px-3 border-l border-slate-800 align-top transition ${
+                            cell ? 'cursor-pointer hover:bg-amber-400/10' : ''
+                          } ${cell?.validation_flag === 'mismatch' ? 'bg-rose-950/40' : ''}`}
+                        >
+                          <div className="text-slate-100 leading-relaxed break-words">
+                            {cell?.value || <span className="text-slate-600 italic">—</span>}
+                          </div>
+                          <div className="flex items-center gap-1.5 mt-1">
+                            {isMin && (
+                              <span className="px-1.5 py-0.5 rounded text-[9px] font-semibold bg-emerald-500/20 text-emerald-300">
+                                LOW
+                              </span>
+                            )}
+                            {isMax && (
+                              <span className="px-1.5 py-0.5 rounded text-[9px] font-semibold bg-rose-500/20 text-rose-300">
+                                HIGH
+                              </span>
+                            )}
+                            {cell?.page_no && (
+                              <span className="text-[10px] text-slate-500 font-mono">
+                                p.{cell.page_no}
+                              </span>
+                            )}
+                          </div>
+                        </td>
+                      );
+                    })}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+};
+
+/* ------------------- Shareable Template Pack Modal ------------------- */
+
+interface TemplatePackModalProps {
+  projectId: number;
+  projectName: string;
+  onClose: () => void;
+  onImported: () => Promise<void>;
+}
+
+export const TemplatePackModal: React.FC<TemplatePackModalProps> = ({
+  projectId,
+  projectName,
+  onClose,
+  onImported,
+}) => {
+  const [mode, setMode] = useState<'replace' | 'append'>('replace');
+  const [err, setErr] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  const handleFile = async (file: File) => {
+    setErr(null);
+    setBusy(true);
+    try {
+      const text = await file.text();
+      const parsed = JSON.parse(text) as TemplatePackPayload;
+      await api.importTemplatePack(projectId, { ...parsed, mode });
+      await onImported();
+      onClose();
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : 'Invalid .localmatrix.json template pack');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-xs flex items-center justify-center p-4">
+      <div className="w-full max-w-md rounded-xl border border-slate-700 bg-slate-900 shadow-2xl p-5">
+        <div className="flex items-center justify-between mb-4">
+          <div className="flex items-center gap-2">
+            <FileJson className="w-4 h-4 text-amber-400" />
+            <h3 className="text-sm font-semibold text-white">Shareable Template Packs</h3>
+          </div>
+          <button onClick={onClose} className="text-slate-400 hover:text-white">
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+
+        <div className="space-y-4">
+          <div className="rounded-lg border border-slate-800 bg-slate-950/70 p-3.5">
+            <div className="text-xs font-semibold text-white">Export Current Schema</div>
+            <p className="text-[11px] text-slate-400 mt-1">
+              Saves columns & AST math rules from <span className="text-slate-200">{projectName}</span> as a shareable <code className="text-amber-300">.localmatrix.json</code> file. Contains ZERO private document data.
+            </p>
+            <a
+              href={api.exportTemplateUrl(projectId)}
+              className="mt-3 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs font-medium text-slate-100 transition"
+            >
+              <Download className="w-3.5 h-3.5 text-emerald-400" />
+              <span>Download .localmatrix.json</span>
+            </a>
+          </div>
+
+          <div className="rounded-lg border border-slate-800 bg-slate-950/70 p-3.5 space-y-2.5">
+            <div className="text-xs font-semibold text-white">Import Template Pack</div>
+            <div className="flex items-center gap-3 text-[11px] text-slate-300">
+              <label className="inline-flex items-center gap-1 cursor-pointer">
+                <input
+                  type="radio"
+                  checked={mode === 'replace'}
+                  onChange={() => setMode('replace')}
+                  className="accent-amber-400"
+                />
+                <span>Replace columns</span>
+              </label>
+              <label className="inline-flex items-center gap-1 cursor-pointer">
+                <input
+                  type="radio"
+                  checked={mode === 'append'}
+                  onChange={() => setMode('append')}
+                  className="accent-amber-400"
+                />
+                <span>Append columns</span>
+              </label>
+            </div>
+            <label className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-amber-400 hover:bg-amber-300 text-slate-950 text-xs font-semibold cursor-pointer transition">
+              <Upload className="w-3.5 h-3.5" />
+              <span>{busy ? 'Importing…' : 'Choose .localmatrix.json'}</span>
+              <input
+                type="file"
+                accept=".json,.localmatrix.json"
+                hidden
+                onChange={(e) => {
+                  const f = e.target.files?.[0];
+                  if (f) handleFile(f);
+                  e.target.value = '';
+                }}
+              />
+            </label>
+          </div>
+
+          {err && (
+            <div className="rounded-md border border-rose-500/40 bg-rose-500/10 px-3 py-2 text-xs text-rose-200">
+              {err}
+            </div>
+          )}
         </div>
       </div>
     </div>

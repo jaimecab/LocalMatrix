@@ -1,0 +1,53 @@
+{
+  "schema_version": 1,
+  "name": "Spain Autonomos Quarterly Expenses (IVA / IRPF)",
+  "description": "Audit Spanish freelance/SME received invoices offline before quarterly Modelos 303 & 130. Zero bank/tax data leaves your PC.",
+  "columns": [
+    {
+      "name": "Proveedor",
+      "data_type": "text",
+      "prompt": "Extract the issuing supplier legal name (NOT the customer / Bill To name)."
+    },
+    {
+      "name": "NIF / CIF",
+      "data_type": "text",
+      "prompt": "Extract the supplier Spanish NIF/CIF/VAT ID."
+    },
+    {
+      "name": "Num Factura",
+      "data_type": "text",
+      "prompt": "Extract the invoice number."
+    },
+    {
+      "name": "Fecha",
+      "data_type": "date",
+      "prompt": "Extract the issue date in YYYY-MM-DD format."
+    },
+    {
+      "name": "Base Imponible",
+      "data_type": "currency",
+      "prompt": "Extract the pre-tax Base Imponible / Subtotal numeric amount."
+    },
+    {
+      "name": "IVA",
+      "data_type": "currency",
+      "prompt": "Extract the IVA / VAT monetary amount (NOT the percentage rate)."
+    },
+    {
+      "name": "IRPF",
+      "data_type": "currency",
+      "prompt": "Extract the IRPF withholding monetary amount. Return 0.00 if not applied."
+    },
+    {
+      "name": "Total",
+      "data_type": "currency",
+      "prompt": "Extract the final Total invoice amount billed."
+    }
+  ],
+  "validation_rules": [
+    {
+      "name": "Cuadre Base + IVA - IRPF",
+      "formula_expr": "base_imponible + iva - irpf == total"
+    }
+  ]
+}

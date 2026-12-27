@@ -239,3 +239,112 @@ def test_formula_syntax_security_and_rule_crud(isolated_env):
     assert r_del.status_code == 200
     assert r_del.json()["deleted"] == rid
 
+
+def test_multiformat_docx_and_txt_ingestion(isolated_env, tmp_path):
+    import zipfile
+
+    docx_path = tmp_path / "sample_contract.docx"
+    doc_xml = (
+        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+        '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">'
+        '<w:body>'
+        '<w:p><w:r><w:t>Master Services Agreement - Orion Labs</w:t></w:r></w:p>'
+        '<w:tbl><w:tr>'
+        '<w:tc><w:p><w:r><w:t>Annual Fee</w:t></w:r></w:p></w:tc>'
+        '<w:tc><w:p><w:r><w:t>EUR 18,000.00</w:t></w:r></w:p></w:tc>'
+        '</w:tr></w:tbl>'
+        '</w:body></w:document>'
+    )
+    with zipfile.ZipFile(docx_path, "w") as zf:
+        zf.writestr("word/document.xml", doc_xml)
+
+    client = TestClient(main.app)
+    pid = client.post("/api/projects", json={"name": "MultiFormat", "template_id": "contracts"}).json()["id"]
+
+    r_up = client.post(
+        f"/api/projects/{pid}/documents",
+        files=[
+            ("files", ("sample_contract.docx", docx_path.read_bytes(), "application/vnd.openxmlformats-officedocument.wordprocessingml.document")),
+            ("files", ("notes.txt", b"Header paragraph.\n\nTermination requires 30 days notice.", "text/plain")),
+        ],
+    )
+    assert r_up.status_code == 200
+    docs = r_up.json()["documents"]
+    assert len(docs) == 2
+    engines = {d["filename"]: d["parser_engine"] for d in docs}
+    assert engines["sample_contract.docx"] == "docx"
+    assert engines["notes.txt"] == "text"
+
+    docx_id = next(d["id"] for d in docs if d["filename"] == "sample_contract.docx")
+    blocks_res = client.get(f"/api/documents/{docx_id}/blocks")
+    assert blocks_res.status_code == 200
+    texts = [b["text"] for b in blocks_res.json()["blocks"]]
+    assert any("Orion Labs" in t for t in texts)
+    assert any("EUR 18,000.00" in t for t in texts)
+
+
+def test_compare_api_and_template_pack_roundtrip(isolated_env):
+    test_db, _ = isolated_env
+    client = TestClient(main.app)
+    pid = client.post("/api/projects", json={"name": "Compare Test", "template_id": "invoices"}).json()["id"]
+    with db.get_conn(test_db) as conn:
+        d1 = int(conn.execute(
+            "INSERT INTO documents (project_id, filename, filepath, sha256, page_count, parser_engine, status, created_at) "
+            "VALUES (?, 'A.pdf', 'a', '1', 1, 'pymupdf', 'ready', '2026-01-01')", (pid,)
+        ).lastrowid)
+        d2 = int(conn.execute(
+            "INSERT INTO documents (project_id, filename, filepath, sha256, page_count, parser_engine, status, created_at) "
+            "VALUES (?, 'B.pdf', 'b', '2', 1, 'pymupdf', 'ready', '2026-01-01')", (pid,)
+        ).lastrowid)
+        total_col = int(conn.execute(
+            "SELECT id FROM columns WHERE project_id=? AND name='Total'", (pid,)
+        ).fetchone()["id"])
+        vendor_col = int(conn.execute(
+            "SELECT id FROM columns WHERE project_id=? AND name='Vendor'", (pid,)
+        ).fetchone()["id"])
+        conn.execute(
+            "INSERT INTO cells (doc_id, col_id, value, normalized_number, confidence, quote, page_no, bbox_json, status, verified, validation_flag, validation_msg, updated_at) "
+            "VALUES (?, ?, '100.00', 100.0, 'high', 'q', 1, '[]', 'done', 0, 'none', '', '2026-01-01')",
+            (d1, total_col),
+        )
+        conn.execute(
+            "INSERT INTO cells (doc_id, col_id, value, normalized_number, confidence, quote, page_no, bbox_json, status, verified, validation_flag, validation_msg, updated_at) "
+            "VALUES (?, ?, '250.00', 250.0, 'high', 'q', 1, '[]', 'done', 0, 'none', '', '2026-01-01')",
+            (d2, total_col),
+        )
+        for did in (d1, d2):
+            conn.execute(
+                "INSERT INTO cells (doc_id, col_id, value, normalized_number, confidence, quote, page_no, bbox_json, status, verified, validation_flag, validation_msg, updated_at) "
+                "VALUES (?, ?, 'SameVendor', NULL, 'high', 'q', 1, '[]', 'done', 0, 'none', '', '2026-01-01')",
+                (did, vendor_col),
+            )
+
+    cmp_res = client.get(f"/api/projects/{pid}/compare?doc_ids={d1},{d2}")
+    assert cmp_res.status_code == 200
+    rows = {r["name"]: r for r in cmp_res.json()["rows"]}
+    assert rows["Total"]["differs"] is True
+    assert rows["Total"]["min_doc_id"] == d1
+    assert rows["Total"]["max_doc_id"] == d2
+    assert rows["Vendor"]["differs"] is False
+
+    # Export template pack & re-import into fresh project
+    exp = client.get(f"/api/projects/{pid}/template-pack")
+    assert exp.status_code == 200
+    pack = exp.json()
+    assert len(pack["columns"]) == 8
+    assert len(pack["validation_rules"]) == 1
+
+    pid2 = client.post("/api/projects", json={"name": "Imported", "template_id": "custom"}).json()["id"]
+    imp = client.post(f"/api/projects/{pid2}/template-pack", json={**pack, "mode": "replace"})
+    assert imp.status_code == 200
+    assert len(imp.json()["columns"]) == 8
+
+    # Reject unsafe rule in imported template pack
+    bad_pack = {
+        **pack,
+        "validation_rules": [{"name": "Bad", "formula_expr": "__import__('os') == total"}],
+    }
+    imp_bad = client.post(f"/api/projects/{pid2}/template-pack", json=bad_pack)
+    assert imp_bad.status_code == 400
+
+

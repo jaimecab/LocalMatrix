@@ -8,6 +8,8 @@ from __future__ import annotations
 
 import hashlib
 import re
+import xml.etree.ElementTree as ET
+import zipfile
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -141,6 +143,106 @@ def _parse_with_docling(filepath: Path) -> tuple[int, list[ParsedBlock]]:
     return page_count, blocks
 
 
+def _parse_docx_blocks(filepath: Path) -> tuple[int, list[ParsedBlock]]:
+    """Pure-stdlib DOCX parser extracting paragraphs and table rows from word/document.xml."""
+    raw_texts: list[str] = []
+    with zipfile.ZipFile(filepath, "r") as zf:
+        if "word/document.xml" not in zf.namelist():
+            return 1, []
+        xml_bytes = zf.read("word/document.xml")
+
+    root = ET.fromstring(xml_bytes)
+    ns = {"w": "http://schemas.openxmlformats.org/wordprocessingml/2006/main"}
+    body = root.find("w:body", ns)
+    if body is None:
+        return 1, []
+
+    for child in body:
+        tag = child.tag.split("}")[-1]
+        if tag == "p":
+            txt = "".join(t.text or "" for t in child.findall(".//w:t", ns))
+            txt = _normalize_whitespace(txt)
+            if txt:
+                raw_texts.append(txt)
+        elif tag == "tbl":
+            for tr in child.findall("w:tr", ns):
+                cells = []
+                for tc in tr.findall("w:tc", ns):
+                    c_txt = "".join(t.text or "" for t in tc.findall(".//w:t", ns))
+                    cells.append(_normalize_whitespace(c_txt))
+                row_txt = " | ".join(c for c in cells if c)
+                if row_txt:
+                    raw_texts.append(row_txt)
+
+    if not raw_texts:
+        return 1, []
+
+    step = 1.0 / max(len(raw_texts), 1)
+    blocks = [
+        ParsedBlock(
+            page_no=1,
+            block_idx=idx,
+            text=txt,
+            x0=0.05,
+            y0=_clamp01(idx * step),
+            x1=0.95,
+            y1=_clamp01((idx + 1) * step),
+        )
+        for idx, txt in enumerate(raw_texts)
+    ]
+    return 1, blocks
+
+
+def _parse_text_blocks(filepath: Path) -> tuple[int, list[ParsedBlock]]:
+    """Parse plain text or Markdown files into paragraph blocks."""
+    content = filepath.read_text(encoding="utf-8", errors="replace")
+    chunks = [
+        _normalize_whitespace(part)
+        for part in re.split(r"\r?\n\s*\r?\n", content)
+    ]
+    chunks = [c for c in chunks if c]
+    if not chunks:
+        return 1, []
+    step = 1.0 / max(len(chunks), 1)
+    blocks = [
+        ParsedBlock(
+            page_no=1,
+            block_idx=idx,
+            text=txt,
+            x0=0.05,
+            y0=_clamp01(idx * step),
+            x1=0.95,
+            y1=_clamp01((idx + 1) * step),
+        )
+        for idx, txt in enumerate(chunks)
+    ]
+    return 1, blocks
+
+
+def parse_document(filepath: Path, engine: str = "auto") -> ParsedDocument:
+    """Parse PDF, DOCX, TXT, or Markdown into normalized ParsedBlocks."""
+    suffix = filepath.suffix.lower()
+    if suffix == ".docx":
+        sha = compute_sha256(filepath)
+        page_count, blocks = _parse_docx_blocks(filepath)
+        return ParsedDocument(
+            page_count=page_count,
+            parser_engine="docx",
+            sha256=sha,
+            blocks=blocks,
+        )
+    if suffix in {".txt", ".md"}:
+        sha = compute_sha256(filepath)
+        page_count, blocks = _parse_text_blocks(filepath)
+        return ParsedDocument(
+            page_count=page_count,
+            parser_engine="text",
+            sha256=sha,
+            blocks=blocks,
+        )
+    return parse_pdf(filepath, engine=engine)
+
+
 def parse_pdf(filepath: Path, engine: str = "auto") -> ParsedDocument:
     sha = compute_sha256(filepath)
     if engine == "docling" and docling_available():
@@ -226,6 +328,8 @@ def locate_quote_bboxes(
     clean_quote = _normalize_whitespace(quote or "")
     if not filepath.exists():
         return page_no, ([fallback_bbox] if fallback_bbox else [])
+    if filepath.suffix.lower() != ".pdf":
+        return page_no or 1, ([fallback_bbox] if fallback_bbox else [])
 
     with fitz.open(str(filepath)) as pdf:
         if len(pdf) == 0:

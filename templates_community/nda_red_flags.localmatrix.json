@@ -1,0 +1,38 @@
+{
+  "schema_version": 1,
+  "name": "NDA Red Flags Review",
+  "description": "Rapidly audit Non-Disclosure Agreements for one-way traps, long survival periods, residuals clauses, and non-solicits.",
+  "columns": [
+    {
+      "name": "Counterparty",
+      "data_type": "text",
+      "prompt": "Extract the counterparty company name."
+    },
+    {
+      "name": "Mutual or One-Way",
+      "data_type": "text",
+      "prompt": "State whether obligations are Mutual or One-Way."
+    },
+    {
+      "name": "Confidentiality Term",
+      "data_type": "text",
+      "prompt": "Extract how long confidentiality obligations survive after termination."
+    },
+    {
+      "name": "Residuals Clause",
+      "data_type": "text",
+      "prompt": "Does the agreement include a residuals clause allowing use of unaided memory? Answer Yes/No and quote."
+    },
+    {
+      "name": "Non-Solicit",
+      "data_type": "text",
+      "prompt": "Does the agreement include a non-solicitation or non-compete clause? Answer Yes/No and summarize."
+    },
+    {
+      "name": "Governing Law",
+      "data_type": "text",
+      "prompt": "Extract the governing law jurisdiction."
+    }
+  ],
+  "validation_rules": []
+}
