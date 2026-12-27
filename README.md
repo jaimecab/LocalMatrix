@@ -4,7 +4,7 @@
 > Turn folders of messy PDFs into a verifiable Excel-like matrix with **exact yellow bounding-box citations** and **deterministic math audits** — running entirely on your own machine with Wi-Fi OFF.
 
 ![License](https://img.shields.io/badge/license-Apache--2.0-blue)
-![Release](https://img.shields.io/badge/release-v0.4.0-amber)
+![Release](https://img.shields.io/badge/release-v0.5.0-amber)
 ![Air-Gapped](https://img.shields.io/badge/privacy-100%25%20Air--Gapped-10b981)
 ![Ollama](https://img.shields.io/badge/LLM-Ollama%20%7C%20llama.cpp%20%7C%20BYOK-f59e0b)
 ![Zero Cloud](https://img.shields.io/badge/cloud%20cost-%240-slate)
@@ -14,6 +14,26 @@
 > **Observed local benchmark (RTX 5060 8 GB VRAM, `gemma3:4b`, Wi-Fi off):**
 > - **Invoices Pack (5 PDFs × 8 cols = 40 cells):** **44.4s (1.11s/cell)** · **40/40 exact bbox citations (100%)** · **0 errors** · catches deliberate **+45.00 € billing mismatch** in `INV-2026-004_MeridianDesign.pdf`
 > - **Contracts Pack (5 multi-page PDFs × 7 cols = 35 cells):** **49.2s (1.41s/cell)** · **35/35 exact bbox citations (100%)** · **0 errors** · jumps straight to Page 2 auto-renewal traps & termination penalties
+
+## Hostile 10-Document Stress Benchmark (`v0.5.0`, RTX 5060 8 GB VRAM)
+
+Real-world documents aren't clean digital PDFs. `v0.5.0` adds an **Apache-2.0 per-page OCR fallback (`rapidocr` `PP-OCRv6` on `onnxruntime` + `±4°` deskew)**, **signed-withholding IRPF double-negation guard**, **final-page totals retrieval boost**, and **general cross-label semantic guards**. Tested via:
+
+```bash
+python backend/scripts/benchmark_hostile.py --model qwen2.5-coder:7b
+```
+
+Corpus (`10` PDFs, `40` extracted fields): **4 rotated/noisy image-only scans** (`±2.1°..±3.8°`, `0` embedded text chars), **3 Spanish/EU multi-VAT invoices** (`4% + 10% + 21% + IRPF`, 1 intentional `+40 €` error, 1 missing combined VAT total), and **3 two-page split-table invoices** (incl. 1 scanned 2-page split table with Page 1 distractor subtotals).
+
+| Model | Field Accuracy | Math Audit | False Alerts | Avg Sec/Doc | Real Failure Modes Observed |
+| :--- | :---: | :---: | :---: | :---: | :--- |
+| **`qwen2.5-coder:7b`** *(best on hostile corpus)* | **40/40 (100.0%)** | **10/10** | **0** | **7.20s** | None on this 10-doc set *(see honest limitations below)* |
+| `gemma3:4b` *(default 4B, post-guards)* | **36/40 (90.0%)** | **7/10** | **3** | **7.47s** | Confused `Subtotal página 1` on `H08–H10` & `Total Factura` on `H05` *(improved from `34/40`, `6/10` pre-guards)* |
+
+> **Honest limitations (read before production use):**
+> - **Scanned PDF realism:** `H01–H04` and `H10` were cleanly typeset layouts rasterized, rotated `±2.1°..±3.8°`, contrast-washed, JPEG-compressed, and Gaussian-noised. **Not yet benchmarked** on crumpled phone photos, handwritten totals, thermal receipts, or dense skewed stamps/watermarks.
+> - **4B vs 7B model split:** `gemma3:4b` excelled on the clean international hold-out corpus (`25/26`, `96.2%`), while `qwen2.5-coder:7b` decisively won the hostile multi-page / multi-VAT corpus (`40/40`, `10/10` vs `36/40`, `7/10`). Always keep human verification on flagged/low-confidence cells.
+> - **Optional OCR extra:** `rapidocr` (`PP-OCRv6`, Apache-2.0) is bundled in `pip install ".[ocr]"`. Without it, image-only PDFs return empty text unless Docling is installed.
 
 ## Verified Unseen Hold-Out Benchmark (RTX 5060 8 GB VRAM, Wi-Fi OFF)
 
@@ -88,33 +108,44 @@ flowchart LR
 
 ---
 
-## Quickstart (2 Minutes)
+## Quickstart (60 Seconds — Choose 1 Path)
 
 ### Prerequisites
-- [Ollama](https://ollama.com) running locally with a small structured model (4 GB VRAM or CPU works fine):
+- [Ollama](https://ollama.com) running locally (4 GB VRAM or CPU works; use `qwen2.5-coder:7b` on 8 GB VRAM for multi-page/multi-VAT accuracy):
   ```bash
+  ollama pull qwen2.5-coder:7b
+  # or lighter default:
   ollama pull gemma3:4b
   ```
-- Python 3.11+ and Node.js 20+ (only needed on first run to build `frontend/dist`).
 
-### Windows (PowerShell)
+### Option A — Full Web App (Fastest 1-Command Launcher)
+**Windows (PowerShell):**
 ```powershell
 git clone https://github.com/jaimecab/LocalMatrix.git
 cd LocalMatrix
 .\start.ps1
 ```
+*(Automatically skips the Microsoft Store `WindowsApps` stub, creates `backend/.venv`, builds `frontend/dist`, generates demo PDFs, and opens `http://127.0.0.1:8420`.)*
 
-### macOS / Linux
+**macOS / Linux:**
 ```bash
 git clone https://github.com/jaimecab/LocalMatrix.git
 cd LocalMatrix
 chmod +x start.sh && ./start.sh
 ```
 
-### Docker (connects to host Ollama)
+**Docker Compose** *(syntax verified via `docker compose config`; requires running Docker daemon):*
 ```bash
 docker compose up --build
 ```
+
+### Option B — Installable CLI / API (`pip`, verified in clean venv)
+```bash
+pip install ".[ocr]"   # includes Apache-2.0 RapidOCR fallback
+localmatrix --check    # prints JSON self-check (Python, OCR, Ollama, Air-Gap)
+localmatrix            # starts local server on http://127.0.0.1:8420
+```
+*(Note: the Python wheel serves the FastAPI backend & CLI; `start.ps1` / `start.sh` / `docker compose up` build and serve the React SPA frontend.)*
 
 Open **http://127.0.0.1:8420** and click **Load Demo → 5 Vendor Invoices (Math Audit)** → **Run Extraction**.
 
@@ -130,7 +161,7 @@ Export your project's columns and safe AST validation rules (ZERO private docume
 
 ## Windows Desktop Launcher (Tauri v2)
 
-A lightweight Tauri v2 Windows launcher (`localmatrix-launcher-win64.exe`, 8.64 MB) is attached to the [v0.4.0 Release](https://github.com/jaimecab/LocalMatrix/releases/tag/v0.4.0). **Note:** It is a *launcher* (not a self-contained Python bundle) — place it inside the cloned `LocalMatrix` directory after running `.\start.ps1`. If launched without a local backend, it immediately displays a setup screen with exact commands. To build from source:
+A lightweight Tauri v2 Windows launcher (`localmatrix-launcher-win64.exe`, 8.64 MB) is attached to the [v0.5.0 Release](https://github.com/jaimecab/LocalMatrix/releases/tag/v0.5.0). **Note:** It is a *launcher* (not a self-contained Python bundle) — place it inside the cloned `LocalMatrix` directory after running `.\start.ps1`. If launched without a local backend, it immediately displays a setup screen with exact commands. To build from source:
 ```bash
 cd src-tauri
 cargo build --release

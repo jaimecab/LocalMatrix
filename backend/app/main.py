@@ -35,7 +35,7 @@ from .db import (
 )
 from .exporter import export_project_csv, export_project_xlsx
 from .llm import extract_cell, list_ollama_models
-from .parser import docling_available, parse_document
+from .parser import docling_available, ocr_engine_name, parse_document
 from .retrieval import select_relevant_blocks
 from .templates import get_template, list_templates
 from .validator import evaluate_project_validations, parse_number, validate_formula_syntax
@@ -50,7 +50,7 @@ async def lifespan(_app: FastAPI):
 
 app = FastAPI(
     title="LocalMatrix",
-    version="0.4.0",
+    version="0.5.0",
     description="Open-source, air-gapped tabular document review with exact visual PDF citations.",
     lifespan=lifespan,
 )
@@ -256,6 +256,8 @@ async def health():
         "llm_model": settings["llm_model"],
         "ollama_reachable": reachable,
         "ollama_models": models,
+        "ocr_available": ocr_engine_name() is not None,
+        "ocr_engine": ocr_engine_name(),
         "docling_available": docling_available(),
     }
 
@@ -271,6 +273,8 @@ async def api_get_settings():
         **_public_settings(s),
         "ollama_reachable": reachable,
         "ollama_models": models,
+        "ocr_available": ocr_engine_name() is not None,
+        "ocr_engine": ocr_engine_name(),
         "docling_available": docling_available(),
     }
 
@@ -299,6 +303,8 @@ async def api_put_settings(payload: SettingsPatch):
         **_public_settings(saved),
         "ollama_reachable": reachable,
         "ollama_models": models,
+        "ocr_available": ocr_engine_name() is not None,
+        "ocr_engine": ocr_engine_name(),
         "docling_available": docling_available(),
     }
 

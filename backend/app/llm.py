@@ -39,9 +39,10 @@ SYSTEM_PROMPT = (
     "1. NEVER guess, calculate, or invent missing values. If absent, pending, or undetermined, set value to 'Not found', normalized_number to null, confidence to 'low', block_id to '', quote to ''.\n"
     "2. Keep 'value' concise, clean, and formatted for a spreadsheet cell, preserving exact negative signs ('-' or parentheses '(amount)') on credit notes/adjustments.\n"
     "3. If the field is a currency or numeric amount, set 'normalized_number' to the plain signed float (negative for credit notes/refunds/parentheses; no currency symbols or % rates), else null.\n"
-    "4. Set 'block_id' to the EXACT block label (e.g. 'B12') where the answer appears. For multi-page documents, prefer the final settlement/summary section over prior balances or unapplied quotes.\n"
-    "5. Set 'quote' to a short, EXACT verbatim excerpt copied word-for-word from that block (5 to 25 words) containing the answer.\n"
-    "6. Return valid JSON matching the requested schema."
+    "4. Set 'block_id' to the EXACT block label (e.g. 'B12') where the answer appears. For multi-page documents and split tables, prioritize the final page's grand total / summary section over carried-forward page subtotals, prior balances, or unapplied quotes.\n"
+    "5. Multi-rate tax invoices (e.g., 4%, 10%, 21% VAT/IVA on the same invoice): extract the printed combined/aggregate summary row (Total Base Imponible, Total IVA / Total Cuota, Retención IRPF, Total Factura). If multiple separate tax rates exist with NO printed combined total, do NOT pick only one rate — return value='Not found', normalized_number=null, confidence='low'.\n"
+    "6. Set 'quote' to a short, EXACT verbatim excerpt copied word-for-word from that block (5 to 25 words) containing the answer.\n"
+    "7. Return valid JSON matching the requested schema."
 )
 
 
@@ -215,6 +216,35 @@ async def extract_cell(
             value = "Not found"
             conf = "low"
             is_missing_text = True
+
+    # General semantic cross-label guard for withholding/IRPF fields:
+    # prevent small local models from copying a VAT/IVA or Grand Total line into an IRPF/withholding cell.
+    if not is_missing_text and data_type in {"currency", "number"} and quote:
+        cn_low = col_name.lower()
+        ql = quote.lower()
+        is_withholding_col = any(tok in cn_low for tok in ("irpf", "withhold", "retenci"))
+        if is_withholding_col:
+            has_withholding_term = any(tok in ql for tok in ("irpf", "withhold", "retenci", "reten"))
+            if not has_withholding_term:
+                norm_num = None
+                value = "Not found"
+                conf = "low"
+                is_missing_text = True
+        is_vat_col = any(tok in cn_low for tok in ("vat", "iva")) and not any(tok in cn_low for tok in ("id", "nif", "number"))
+        if is_vat_col:
+            has_vat_term = any(tok in ql for tok in ("vat", "iva", "tax", "cuota", "impuesto"))
+            if not has_vat_term:
+                norm_num = None
+                value = "Not found"
+                conf = "low"
+                is_missing_text = True
+
+    # General multi-page guard: if an invoice has multiple pages and a Subtotal/Base quote
+    # explicitly says it is a carried-forward partial page subtotal, downgrade confidence.
+    if not is_missing_text and data_type in {"currency", "number"} and quote:
+        ql = quote.lower()
+        if any(tok in ql for tok in ("suma parcial", "sigue en p", "carried forward", "subtotal pagina 1", "subtotal página 1", "page 1 subtotal")):
+            conf = "low"
 
     # Guard against small local models putting a fabricated number in normalized_number when value is missing/pending
     if is_missing_text:

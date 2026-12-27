@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import hashlib
 import re
+import threading
 import xml.etree.ElementTree as ET
 import zipfile
 from dataclasses import dataclass
@@ -16,6 +17,108 @@ from pathlib import Path
 import pypdfium2 as pdfium
 
 MAX_DOCX_XML_BYTES = 25 * 1024 * 1024  # 25 MB decompressed zip-bomb guard
+_OCR_ENGINE_LOCK = threading.Lock()
+_RAPIDOCR_INSTANCE = None
+_RAPIDOCR_CHECKED = False
+
+
+def ocr_engine_name() -> str | None:
+    """Return installed Apache-2.0 local OCR engine name, or None."""
+    try:
+        import rapidocr  # noqa: F401
+        return "rapidocr"
+    except Exception:
+        return None
+
+
+def ocr_available() -> bool:
+    return ocr_engine_name() is not None
+
+
+def _get_rapidocr():
+    global _RAPIDOCR_INSTANCE, _RAPIDOCR_CHECKED
+    if _RAPIDOCR_CHECKED:
+        return _RAPIDOCR_INSTANCE
+    with _OCR_ENGINE_LOCK:
+        if not _RAPIDOCR_CHECKED:
+            try:
+                from rapidocr import RapidOCR
+                _RAPIDOCR_INSTANCE = RapidOCR()
+            except Exception:
+                _RAPIDOCR_INSTANCE = None
+            _RAPIDOCR_CHECKED = True
+    return _RAPIDOCR_INSTANCE
+
+
+def _deskew_pil_image(img, angles: tuple[float, ...] = (-4.0, -3.0, -2.0, -1.0, 0.0, 1.0, 2.0, 3.0, 4.0)):
+    """Lightweight horizontal projection-profile deskew for rotated scans (±4°).
+    Runs on a downscaled grayscale proxy to pick the sharpest line-row angle.
+    """
+    import numpy as np
+    from PIL import Image
+
+    gray = img.convert("L")
+    # Downscale proxy for speed
+    scale = min(1.0, 420.0 / max(1, max(gray.width, gray.height)))
+    pw = max(64, int(gray.width * scale))
+    ph = max(64, int(gray.height * scale))
+    proxy = gray.resize((pw, ph), Image.Resampling.BILINEAR)
+    arr0 = np.asarray(proxy, dtype=np.float32)
+    thresh = float(np.percentile(arr0, 25))
+    best_angle = 0.0
+    best_score = -1.0
+    for ang in angles:
+        rot = proxy.rotate(ang, resample=Image.Resampling.BILINEAR, fillcolor=255)
+        arr = np.asarray(rot, dtype=np.float32)
+        ink = (arr < thresh).astype(np.float32)
+        proj = ink.sum(axis=1)
+        # Variance of row sums peaks sharply when horizontal text lines align
+        score = float(np.var(proj))
+        if score > best_score:
+            best_score = score
+            best_angle = ang
+    if abs(best_angle) < 0.5:
+        return img, 0.0
+    return img.rotate(best_angle, resample=Image.Resampling.BICUBIC, fillcolor=(255, 255, 255)), best_angle
+
+
+def _ocr_page_lines(page) -> list[tuple[dict[str, float], str]]:
+    """Render a scanned PDF page to ~200 DPI, deskew, and run local RapidOCR (Apache-2.0)."""
+    import numpy as np
+
+    ocr = _get_rapidocr()
+    if ocr is None:
+        return []
+    bmp = page.render(scale=200.0 / 72.0)
+    try:
+        pil_img = bmp.to_pil().convert("RGB")
+    finally:
+        bmp.close()
+    deskewed, _angle = _deskew_pil_image(pil_img)
+    iw = float(max(1, deskewed.width))
+    ih = float(max(1, deskewed.height))
+    result = ocr(np.asarray(deskewed))
+    boxes = getattr(result, "boxes", None)
+    txts = getattr(result, "txts", None)
+    scores = getattr(result, "scores", None)
+    if boxes is None or txts is None:
+        return []
+    out: list[tuple[dict[str, float], str]] = []
+    for idx, (quad, txt) in enumerate(zip(boxes, txts)):
+        score = float(scores[idx]) if scores is not None and idx < len(scores) else 1.0
+        clean = _normalize_whitespace(str(txt))
+        if not clean or score < 0.35:
+            continue
+        xs = [float(pt[0]) for pt in quad]
+        ys = [float(pt[1]) for pt in quad]
+        norm_box = {
+            "x0": _clamp01(min(xs) / iw),
+            "y0": _clamp01(min(ys) / ih),
+            "x1": _clamp01(max(xs) / iw),
+            "y1": _clamp01(max(ys) / ih),
+        }
+        out.append((norm_box, clean))
+    return out
 
 
 @dataclass
@@ -190,8 +293,9 @@ def _group_line_rects_into_blocks(
     return blocks
 
 
-def _parse_with_pypdfium(filepath: Path) -> tuple[int, list[ParsedBlock]]:
+def _parse_with_pypdfium(filepath: Path, allow_ocr: bool = True) -> tuple[int, list[ParsedBlock], bool]:
     blocks: list[ParsedBlock] = []
+    used_ocr = False
     pdf = pdfium.PdfDocument(str(filepath))
     try:
         page_count = len(pdf)
@@ -205,20 +309,33 @@ def _parse_with_pypdfium(filepath: Path) -> tuple[int, list[ParsedBlock]]:
                 ph = float(ph or 1.0)
                 n_rects = tp.count_rects()
                 raw_lines: list[tuple[dict[str, float], str]] = []
+                total_chars = 0
                 for r_idx in range(n_rects):
                     rect = tp.get_rect(r_idx)
                     txt = _normalize_whitespace(tp.get_text_bounded(*rect))
                     if not txt:
                         continue
+                    total_chars += len(txt)
                     box = _pdf_rect_to_norm_topleft(rect, pw, ph)
                     raw_lines.append((box, txt))
-                page_blocks = _group_line_rects_into_blocks(p_idx + 1, raw_lines, global_idx)
-                blocks.extend(page_blocks)
-                global_idx += len(page_blocks)
             finally:
                 tp.close()
-                page.close()
-        return page_count, blocks
+
+            # Per-page fallback: if native embedded text is empty/tiny (scanned page), run local RapidOCR
+            if allow_ocr and total_chars < 20 and ocr_available():
+                try:
+                    ocr_lines = _ocr_page_lines(page)
+                    if ocr_lines:
+                        raw_lines = ocr_lines
+                        used_ocr = True
+                except Exception:
+                    pass
+            page.close()
+
+            page_blocks = _group_line_rects_into_blocks(p_idx + 1, raw_lines, global_idx)
+            blocks.extend(page_blocks)
+            global_idx += len(page_blocks)
+        return page_count, blocks, used_ocr
     finally:
         pdf.close()
 
@@ -389,10 +506,10 @@ def parse_pdf(filepath: Path, engine: str = "auto") -> ParsedDocument:
             blocks=blocks,
         )
 
-    page_count, blocks = _parse_with_pypdfium(filepath)
-    used_engine = "pypdfium2"
+    page_count, blocks, used_ocr = _parse_with_pypdfium(filepath, allow_ocr=(engine != "pypdfium2"))
+    used_engine = "pypdfium2+rapidocr" if used_ocr else "pypdfium2"
 
-    # If auto mode encounters a likely scanned PDF (no extracted text) and docling is available, fall back.
+    # If auto mode still sees no text and docling is available, fall back.
     if engine == "auto" and not blocks and docling_available():
         page_count, blocks = _parse_with_docling(filepath)
         used_engine = "docling"

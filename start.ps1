@@ -10,14 +10,17 @@ $Url = "http://127.0.0.1:$Port"
 
 Write-Host "=== LocalMatrix — Air-Gapped Document Intelligence ===" -ForegroundColor Yellow
 
-# 1. Create Python venv if missing
+# 1. Create Python venv if missing (skip Microsoft Store WindowsApps alias stub)
 if (-not (Test-Path $VenvPython)) {
     Write-Host "[1/3] Creating Python virtual environment..." -ForegroundColor Cyan
-    $SysPy = Get-Command python -ErrorAction SilentlyContinue
-    if (-not $SysPy) {
-        throw "Python not found in PATH. Install Python 3.11+ first."
+    $SysPy = Get-Command python -All -ErrorAction SilentlyContinue | Where-Object { $_.Source -notmatch "WindowsApps" } | Select-Object -First 1
+    if ($SysPy) {
+        & $SysPy.Source -m venv (Join-Path $BackendDir ".venv")
+    } elseif (Get-Command py -ErrorAction SilentlyContinue) {
+        py -3 -m venv (Join-Path $BackendDir ".venv")
+    } else {
+        throw "Python 3.11+ not found (Microsoft Store alias is not a Python runtime). Install from python.org."
     }
-    & $SysPy.Source -m venv (Join-Path $BackendDir ".venv")
     & $VenvPython -m pip install -r (Join-Path $BackendDir "requirements.txt")
 }
 

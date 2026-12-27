@@ -430,4 +430,108 @@ def test_pdf_block_line_ordering_preserves_minus_sign_left_to_right(tmp_path):
     assert any(t.startswith("Credit total") and "($224.46)" in t for t in texts), joined
 
 
+def test_irpf_signed_withholding_no_double_negation(isolated_env):
+    test_db, _ = isolated_env
+    with db.get_conn(test_db) as conn:
+        pid = int(
+            conn.execute(
+                "INSERT INTO projects (name, template_id, created_at) VALUES ('IRPF Test', 'invoices', '2026-01-01')"
+            ).lastrowid
+        )
+        col_ids = {}
+        for pos, (name, dtype) in enumerate([("Subtotal", "currency"), ("VAT", "currency"), ("IRPF", "currency"), ("Total", "currency")]):
+            col_ids[name] = int(
+                conn.execute(
+                    "INSERT INTO columns (project_id, name, prompt, data_type, position) VALUES (?, ?, 'p', ?, ?)",
+                    (pid, name, dtype, pos),
+                ).lastrowid
+            )
+        conn.execute(
+            "INSERT INTO validation_rules (project_id, name, formula_expr, active) VALUES (?, 'ES Audit', 'subtotal + vat - irpf == total', 1)",
+            (pid,),
+        )
+        # Signed negative IRPF (-150.00) must NOT double-negate into +150.00!
+        # 1000 + 210 - 150 == 1060
+        d1 = int(
+            conn.execute(
+                "INSERT INTO documents (project_id, filename, filepath, sha256, page_count, parser_engine, status, created_at) "
+                "VALUES (?, 'ES_NEG_IRPF.pdf', 'x', '1', 1, 'pypdfium2', 'ready', '2026-01-01')",
+                (pid,),
+            ).lastrowid
+        )
+        for name, val, num in [("Subtotal", "1.000,00 EUR", 1000.0), ("VAT", "210,00 EUR", 210.0), ("IRPF", "-150,00 EUR", -150.0), ("Total", "1.060,00 EUR", 1060.0)]:
+            conn.execute(
+                "INSERT INTO cells (doc_id, col_id, value, normalized_number, confidence, quote, page_no, bbox_json, status, verified, validation_flag, validation_msg, updated_at) "
+                "VALUES (?, ?, ?, ?, 'high', 'q', 1, '[]', 'done', 0, 'none', '', '2026-01-01')",
+                (d1, col_ids[name], val, num),
+            )
+        # Multi-VAT positive IRPF: 1000 + (40+100+210=350) - 150 == 1200
+        d2 = int(
+            conn.execute(
+                "INSERT INTO documents (project_id, filename, filepath, sha256, page_count, parser_engine, status, created_at) "
+                "VALUES (?, 'ES_MULTI_VAT.pdf', 'y', '2', 1, 'pypdfium2', 'ready', '2026-01-01')",
+                (pid,),
+            ).lastrowid
+        )
+        for name, val, num in [("Subtotal", "1.000,00 EUR", 1000.0), ("VAT", "350,00 EUR", 350.0), ("IRPF", "150,00 EUR", 150.0), ("Total", "1.200,00 EUR", 1200.0)]:
+            conn.execute(
+                "INSERT INTO cells (doc_id, col_id, value, normalized_number, confidence, quote, page_no, bbox_json, status, verified, validation_flag, validation_msg, updated_at) "
+                "VALUES (?, ?, ?, ?, 'high', 'q', 1, '[]', 'done', 0, 'none', '', '2026-01-01')",
+                (d2, col_ids[name], val, num),
+            )
+        res = {r["doc_id"]: r for r in evaluate_project_validations(conn, pid)}
+        assert res[d1]["status"] == "ok", res[d1]
+        assert res[d2]["status"] == "ok", res[d2]
+
+
+def test_scanned_image_pdf_ocr_fallback(tmp_path):
+    from io import BytesIO
+    import numpy as np
+    from PIL import Image
+    from reportlab.lib.pagesizes import A4
+    from reportlab.lib.utils import ImageReader
+    from reportlab.pdfgen.canvas import Canvas
+    from app.parser import ocr_available
+
+    if not ocr_available():
+        pytest.skip("RapidOCR optional extra not installed")
+
+    # Render a clean digital invoice to a rotated noisy image-only PDF (0 embedded text chars!)
+    src_pdf = tmp_path / "src_digital.pdf"
+    c = Canvas(str(src_pdf), pagesize=A4)
+    c.setFont("Helvetica-Bold", 18)
+    c.drawString(60, 760, "FACTURA SCAN-2026-99")
+    c.setFont("Helvetica", 13)
+    c.drawString(60, 700, "Base Imponible: 1000,00 EUR")
+    c.drawString(60, 670, "IVA 21%: 210,00 EUR")
+    c.drawString(60, 640, "Total Factura: 1210,00 EUR")
+    c.save()
+
+    import pypdfium2 as pdfium
+    doc = pdfium.PdfDocument(str(src_pdf))
+    bmp = doc[0].render(scale=200.0 / 72.0)
+    pil = bmp.to_pil().convert("RGB").rotate(2.6, resample=Image.Resampling.BICUBIC, fillcolor=(248, 246, 242))
+    bmp.close()
+    doc.close()
+
+    # Add light scan noise
+    rng = np.random.default_rng(42)
+    noisy = np.clip(np.asarray(pil, dtype=np.float32) + rng.normal(0, 5.0, (pil.height, pil.width, 3)), 0, 255).astype(np.uint8)
+    buf = BytesIO()
+    Image.fromarray(noisy).save(buf, format="JPEG", quality=78)
+    buf.seek(0)
+
+    scan_pdf = tmp_path / "scanned_rotated.pdf"
+    c2 = Canvas(str(scan_pdf), pagesize=A4)
+    c2.drawImage(ImageReader(buf), 0, 0, width=A4[0], height=A4[1])
+    c2.save()
+
+    parsed = parse_pdf(scan_pdf, engine="auto")
+    assert parsed.parser_engine == "pypdfium2+rapidocr"
+    joined = " ".join(b.text for b in parsed.blocks)
+    assert "1210" in joined.replace(".", "").replace(",", "").replace(" ", "") or "1210" in joined, joined
+    assert all(0.0 <= b.x0 <= b.x1 <= 1.0 and 0.0 <= b.y0 <= b.y1 <= 1.0 for b in parsed.blocks)
+
+
+
 

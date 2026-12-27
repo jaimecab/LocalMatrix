@@ -98,15 +98,26 @@ def select_relevant_blocks(
 
     token_set = set(query_tokens)
     by_idx = {i: r for i, r in enumerate(rows)}
+    summary_re = re.compile(
+        r"\b(total|base\s+imponible|cuota|iva|irpf|retenci[oó]n|subtotal|vat|tax|grand\s+total|balance\s+due|importe\s+total|resumen)\b",
+        re.IGNORECASE,
+    )
+    total_rows = len(rows)
+    max_page = max(int(r["page_no"]) for r in rows)
     for i, r in enumerate(rows):
         bid = int(r["id"])
         txt_lower = str(r["text"]).lower()
         hits = sum(1 for t in token_set if t in txt_lower)
         if hits:
             scores[bid] = scores.get(bid, 0.0) + hits * 1.5
-        # Always give slight boost to first 2 blocks (title/parties/header)
+        # Always boost header blocks (title/parties/invoice metadata)
         if i < 2:
-            scores[bid] = scores.get(bid, 0.0) + 1.2
+            scores[bid] = scores.get(bid, 0.0) + 1.5
+        # Always boost final-page summary & totals blocks so 2-page split tables keep Page 2 totals
+        if int(r["page_no"]) == max_page and i >= max(0, total_rows - 10):
+            scores[bid] = scores.get(bid, 0.0) + 2.4
+        if summary_re.search(txt_lower):
+            scores[bid] = scores.get(bid, 0.0) + 1.8
 
     ranked_indices = sorted(
         range(len(rows)),

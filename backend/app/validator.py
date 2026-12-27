@@ -167,6 +167,24 @@ def _extract_names(node: ast.AST) -> list[str]:
     return [n.id for n in ast.walk(node) if isinstance(n, ast.Name)]
 
 
+def _subtracted_names(node: ast.AST, negated: bool = False) -> set[str]:
+    """Identify variable names appearing under an odd number of subtractions/unary negations."""
+    if isinstance(node, ast.Expression):
+        return _subtracted_names(node.body, negated)
+    if isinstance(node, ast.Name):
+        return {node.id} if negated else set()
+    if isinstance(node, ast.UnaryOp):
+        if isinstance(node.op, ast.USub):
+            return _subtracted_names(node.operand, not negated)
+        return _subtracted_names(node.operand, negated)
+    if isinstance(node, ast.BinOp):
+        if isinstance(node.op, ast.Sub):
+            return _subtracted_names(node.left, negated) | _subtracted_names(node.right, not negated)
+        if isinstance(node.op, ast.Add):
+            return _subtracted_names(node.left, negated) | _subtracted_names(node.right, negated)
+    return set()
+
+
 def _validate_ast_node(node: ast.AST) -> None:
     """Whitelist strictly safe arithmetic AST nodes (no calls, attributes, subscripts, etc.)."""
     if isinstance(node, ast.Expression):
@@ -277,6 +295,7 @@ def evaluate_project_validations(
                 continue
 
             needed_vars = set(_extract_names(lhs_ast)) | set(_extract_names(rhs_ast))
+            subtracted_vars = _subtracted_names(lhs_ast)
             env: dict[str, float] = {}
             missing_vars: list[str] = []
             for var in needed_vars:
@@ -295,7 +314,12 @@ def evaluate_project_validations(
                     else:
                         missing_vars.append(var)
                         continue
-                env[var] = float(num)
+                fval = float(num)
+                # Guard against double-negation on signed withholding/IRPF lines:
+                # e.g. formula "subtotal + vat - withholding == total" when document prints "-150,00 €"
+                if var in {"withholding", "irpf"} and var in subtracted_vars and fval < 0:
+                    fval = abs(fval)
+                env[var] = fval
 
             rhs_vars = _extract_names(rhs_ast)
             target_col_id = alias_map.get(rhs_vars[0]) if rhs_vars else None
