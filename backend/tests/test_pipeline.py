@@ -1,0 +1,182 @@
+"""Automated backend test suite for LocalMatrix."""
+
+from __future__ import annotations
+
+import io
+import sys
+from pathlib import Path
+
+import pytest
+from fastapi.testclient import TestClient
+from openpyxl import load_workbook
+
+BACKEND_DIR = Path(__file__).resolve().parents[1]
+if str(BACKEND_DIR) not in sys.path:
+    sys.path.insert(0, str(BACKEND_DIR))
+
+from app import config, db, main  # noqa: E402
+from app.exporter import export_project_xlsx  # noqa: E402
+from app.parser import locate_quote_bboxes, parse_pdf  # noqa: E402
+from app.validator import evaluate_project_validations, parse_number  # noqa: E402
+from scripts.generate_demo_pdfs import CONTRACTS_DIR, INVOICES_DIR, generate_all  # noqa: E402
+
+
+@pytest.fixture(scope="session", autouse=True)
+def ensure_demo_docs():
+    if not (INVOICES_DIR / "INV-2026-004_MeridianDesign.pdf").exists():
+        generate_all()
+
+
+@pytest.fixture()
+def isolated_env(tmp_path, monkeypatch):
+    test_db = tmp_path / "test_localmatrix.db"
+    test_uploads = tmp_path / "uploads"
+    test_uploads.mkdir(parents=True, exist_ok=True)
+    monkeypatch.setattr(db, "DB_PATH", test_db)
+    monkeypatch.setattr(main, "UPLOAD_DIR", test_uploads)
+    monkeypatch.setattr(config, "UPLOAD_DIR", test_uploads)
+
+    # Ensure main uses isolated db via patched get_conn
+    from contextlib import contextmanager
+
+    @contextmanager
+    def _test_conn():
+        with db.get_conn(test_db) as c:
+            yield c
+
+    db.init_db(test_db)
+    monkeypatch.setattr(main, "get_conn", _test_conn)
+    monkeypatch.setattr(main, "init_db", lambda: db.init_db(test_db))
+    return test_db, test_uploads
+
+
+def test_air_gap_guard():
+    assert config.is_local_url("http://127.0.0.1:11434") is True
+    assert config.is_local_url("http://localhost:8080/v1") is True
+    assert config.is_local_url("http://host.docker.internal:11434") is True
+    assert config.is_local_url("https://api.openai.com/v1") is False
+    assert config.is_local_url("https://127.0.0.1.evil.com") is False
+
+    # Should raise in air-gap mode
+    with pytest.raises(PermissionError):
+        config.assert_url_allowed("https://api.openai.com/v1", air_gap_mode=True)
+
+    # Should pass when air-gap disabled
+    config.assert_url_allowed("https://api.openai.com/v1", air_gap_mode=False)
+
+
+def test_parse_pdf_and_quote_bbox():
+    pdf_path = CONTRACTS_DIR / "SaaS_Enterprise_DataPulse.pdf"
+    parsed = parse_pdf(pdf_path, engine="pymupdf")
+    assert parsed.page_count >= 2
+    assert len(parsed.blocks) >= 8
+    for b in parsed.blocks:
+        assert 0.0 <= b.x0 <= b.x1 <= 1.0
+        assert 0.0 <= b.y0 <= b.y1 <= 1.0
+
+    page_no, boxes = locate_quote_bboxes(pdf_path, 2, "USD 31,458.00", None)
+    assert page_no == 2
+    assert len(boxes) >= 1
+    assert 0.0 <= boxes[0]["x0"] < boxes[0]["x1"] <= 1.0
+
+
+def test_currency_parsing_us_and_eu():
+    assert parse_number("EUR 1,250.50") == pytest.approx(1250.50)
+    assert parse_number("1.250,50 €") == pytest.approx(1250.50)
+    assert parse_number("$29,400.00") == pytest.approx(29400.00)
+    assert parse_number("Not found") is None
+
+
+def test_deterministic_math_validator_and_xlsx_export(isolated_env):
+    test_db, _ = isolated_env
+    with db.get_conn(test_db) as conn:
+        cur = conn.execute(
+            "INSERT INTO projects (name, template_id, created_at) VALUES ('Test Audit', 'invoices', '2026-01-01')"
+        )
+        pid = int(cur.lastrowid)
+        col_defs = [("Subtotal", "currency"), ("VAT", "currency"), ("Withholding", "currency"), ("Total", "currency")]
+        col_ids = {}
+        for pos, (name, dtype) in enumerate(col_defs):
+            c_cur = conn.execute(
+                "INSERT INTO columns (project_id, name, prompt, data_type, position) VALUES (?, ?, 'p', ?, ?)",
+                (pid, name, dtype, pos),
+            )
+            col_ids[name] = int(c_cur.lastrowid)
+
+        conn.execute(
+            "INSERT INTO validation_rules (project_id, name, formula_expr, active) VALUES (?, 'Invoice Math Audit', 'subtotal + vat - withholding == total', 1)",
+            (pid,),
+        )
+
+        # Valid invoice: 1600 + 336 - 240 == 1696
+        d1 = int(
+            conn.execute(
+                "INSERT INTO documents (project_id, filename, filepath, sha256, page_count, parser_engine, status, created_at) "
+                "VALUES (?, 'INV-OK.pdf', 'x', 'a', 1, 'pymupdf', 'ready', '2026-01-01')",
+                (pid,),
+            ).lastrowid
+        )
+        for name, val, num in [("Subtotal", "1600.00", 1600.0), ("VAT", "336.00", 336.0), ("Withholding", "240.00", 240.0), ("Total", "1696.00", 1696.0)]:
+            conn.execute(
+                "INSERT INTO cells (doc_id, col_id, value, normalized_number, confidence, quote, page_no, bbox_json, status, verified, validation_flag, validation_msg, updated_at) "
+                "VALUES (?, ?, ?, ?, 'high', 'q', 1, '[]', 'done', 0, 'none', '', '2026-01-01')",
+                (d1, col_ids[name], val, num),
+            )
+
+        # Bad invoice: 2000 + 420 - 300 = 2120, billed 2165 (+45)
+        d2 = int(
+            conn.execute(
+                "INSERT INTO documents (project_id, filename, filepath, sha256, page_count, parser_engine, status, created_at) "
+                "VALUES (?, 'INV-2026-004_MeridianDesign.pdf', 'y', 'b', 1, 'pymupdf', 'ready', '2026-01-01')",
+                (pid,),
+            ).lastrowid
+        )
+        for name, val, num in [("Subtotal", "2000.00", 2000.0), ("VAT", "420.00", 420.0), ("Withholding", "300.00", 300.0), ("Total", "2165.00", 2165.0)]:
+            conn.execute(
+                "INSERT INTO cells (doc_id, col_id, value, normalized_number, confidence, quote, page_no, bbox_json, status, verified, validation_flag, validation_msg, updated_at) "
+                "VALUES (?, ?, ?, ?, 'high', 'q', 1, '[]', 'done', 0, 'none', '', '2026-01-01')",
+                (d2, col_ids[name], val, num),
+            )
+
+        results = evaluate_project_validations(conn, pid)
+        by_doc = {r["doc_id"]: r for r in results}
+        assert by_doc[d1]["status"] == "ok"
+        assert by_doc[d2]["status"] == "mismatch"
+        assert by_doc[d2]["diff"] == pytest.approx(45.0)
+
+        xlsx_bytes = export_project_xlsx(conn, pid)
+        wb = load_workbook(io.BytesIO(xlsx_bytes))
+        assert wb.sheetnames == ["Matrix", "Audit_Citations"]
+        assert wb["Matrix"].max_row == 3
+
+
+def test_api_crud_and_air_gap_block(isolated_env):
+    client = TestClient(main.app)
+
+    r_health = client.get("/api/health")
+    assert r_health.status_code == 200
+    assert r_health.json()["air_gap_mode"] is True
+
+    # Blocking external endpoint under Air-Gap Mode
+    r_block = client.put("/api/settings", json={"llm_base_url": "https://api.openai.com/v1"})
+    assert r_block.status_code == 403
+
+    # Create project and load demo pack
+    r_proj = client.post("/api/projects", json={"name": "API Demo", "template_id": "invoices"})
+    assert r_proj.status_code == 200
+    pid = r_proj.json()["id"]
+
+    r_demo = client.post(f"/api/projects/{pid}/demo/invoices")
+    assert r_demo.status_code == 200
+    assert len(r_demo.json()["ingested"]) == 5
+
+    r_mat = client.get(f"/api/projects/{pid}/matrix")
+    assert r_mat.status_code == 200
+    data = r_mat.json()
+    assert len(data["documents"]) == 5
+    assert len(data["columns"]) == 8
+    assert len(data["validation_rules"]) == 1
+
+    # Export endpoints
+    assert client.get(f"/api/projects/{pid}/export/xlsx").status_code == 200
+    assert client.get(f"/api/projects/{pid}/export/csv").status_code == 200

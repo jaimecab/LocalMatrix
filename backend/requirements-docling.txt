@@ -1,0 +1,4 @@
+# Optional deep layout / OCR engine for scanned PDFs and complex multi-column tables.
+# Note: Docling pulls PyTorch and layout models (~1.5 GB).
+# Recommended Python: 3.11-3.13 if prebuilt wheels are unavailable for your Python version.
+docling>=2.15.0

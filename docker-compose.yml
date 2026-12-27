@@ -1,0 +1,18 @@
+services:
+  localmatrix:
+    build: .
+    container_name: localmatrix
+    ports:
+      - "127.0.0.1:8420:8420"
+    environment:
+      - LOCALMATRIX_AIR_GAP=true
+      - OLLAMA_BASE_URL=http://host.docker.internal:11434
+      - LOCALMATRIX_DATA_DIR=/app/data
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    volumes:
+      - localmatrix_data:/app/data
+    restart: unless-stopped
+
+volumes:
+  localmatrix_data:
