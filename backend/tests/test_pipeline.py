@@ -369,3 +369,65 @@ def test_compare_api_and_template_pack_roundtrip(isolated_env):
     assert imp_bad.status_code == 400
 
 
+def test_parse_number_strict_signs_rates_and_ambiguity():
+    from app.validator import parse_number_strict
+
+    # Unicode minus & accounting parentheses (ES + EN)
+    assert parse_number("\u221245,00 EUR") == pytest.approx(-45.0)
+    assert parse_number("(45,00 EUR)") == pytest.approx(-45.0)
+    assert parse_number("(100,00) EUR") == pytest.approx(-100.0)
+    assert parse_number("($250.00)") == pytest.approx(-250.0)
+    assert parse_number("-1,234.56 USD") == pytest.approx(-1234.56)
+
+    # Space-grouped thousands & US/EU decimals
+    assert parse_number("1 700,00 EUR") == pytest.approx(1700.0)
+    assert parse_number("2 450.50 USD") == pytest.approx(2450.5)
+    assert parse_number("1.234,56 EUR") == pytest.approx(1234.56)
+    assert parse_number("1,234.56 EUR") == pytest.approx(1234.56)
+
+    # Percentage rate ignored when monetary amount is present, still parsed standalone
+    assert parse_number("IVA 21% 210,00 EUR") == pytest.approx(210.0)
+    assert parse_number("VAT 20% $420.00") == pytest.approx(420.0)
+    assert parse_number("21%") == pytest.approx(21.0)
+
+    # Ambiguous multi-amount strings MUST return None instead of merging digits
+    val, reason = parse_number_strict("10,00 / 20,00")
+    assert val is None
+    assert reason == "ambiguous_multiple_amounts"
+    assert parse_number("100.00 or 120.00") is None
+
+    # Pending / missing markers abstain cleanly
+    for missing in ("Sin determinar", "Pending", "TBD", "To be confirmed", ""):
+        assert parse_number(missing) is None
+
+
+def test_pdf_block_line_ordering_preserves_minus_sign_left_to_right(tmp_path):
+    from reportlab.lib.pagesizes import A4
+    from reportlab.pdfgen.canvas import Canvas
+
+    pdf_path = tmp_path / "credit_note_en_es.pdf"
+    c = Canvas(str(pdf_path), pagesize=A4)
+    c.setFont("Helvetica-Bold", 12)
+    c.drawString(50, 700, "Net adjustment")
+    c.setFont("Helvetica-Bold", 14)
+    # Slightly offset baseline to simulate real PDF kerning/font height differences
+    c.drawRightString(520, 700, "\u2212185,50 EUR")
+    c.setFont("Helvetica-Bold", 12)
+    c.drawString(50, 660, "VAT 21%")
+    c.setFont("Helvetica-Bold", 14)
+    c.drawRightString(520, 660, "\u221238,96 EUR")
+    c.setFont("Helvetica-Bold", 12)
+    c.drawString(50, 620, "Credit total")
+    c.setFont("Helvetica-Bold", 14)
+    c.drawRightString(520, 620, "($224.46)")
+    c.save()
+
+    parsed = parse_pdf(pdf_path, engine="pypdfium2")
+    texts = [b.text for b in parsed.blocks]
+    joined = " | ".join(texts)
+    assert any(t.startswith("Net adjustment") and "\u2212185,50" in t for t in texts), joined
+    assert any(t.startswith("VAT 21%") and "\u221238,96" in t for t in texts), joined
+    assert any(t.startswith("Credit total") and "($224.46)" in t for t in texts), joined
+
+
+

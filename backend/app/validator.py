@@ -22,32 +22,125 @@ def slugify_col(name: str) -> str:
     return re.sub(r"[^a-z0-9]+", "_", name.lower()).strip("_")
 
 
-def parse_number(raw: str | float | int | None) -> float | None:
-    if raw is None:
+MISSING_VALUE_MARKERS = {
+    "", "not found", "n/a", "none", "-", "—", "–", "pending", "tbd",
+    "sin determinar", "pendiente", "pendiente de revision", "pendiente de revisión",
+    "to be confirmed", "no text extracted",
+}
+
+_MINUS_TRANS = str.maketrans({
+    "\u2212": "-",  # Unicode minus sign
+    "\u2013": "-",  # en dash
+    "\u2014": "-",  # em dash
+    "\u00a0": " ",  # NBSP
+    "\u202f": " ",  # narrow NBSP
+})
+
+# Matches standalone numeric/monetary tokens including optional unary sign,
+# thousands separators (dot, comma, or single space before 3 digits), and decimals.
+_NUM_TOKEN_RE = re.compile(
+    r"(?<![A-Za-z0-9.,])"
+    r"(?P<sign>-)?"
+    r"\s*"
+    r"(?:EUR|USD|GBP|CHF|[$€£])?\s*"
+    r"(?P<num>\d{1,3}(?:[.,\s]\d{3})+(?:[.,]\d{1,4})?|\d+(?:[.,]\d{1,4})?)"
+    r"(?P<pct>\s*%)?"
+    r"(?![A-Za-z0-9])"
+)
+
+
+def _normalize_numeric_token(num_str: str) -> float | None:
+    s = num_str.strip()
+    if not s:
         return None
-    if isinstance(raw, (int, float)) and not isinstance(raw, bool):
-        return float(raw)
-    text = str(raw).strip()
-    if not text or text.lower() in {"not found", "n/a", "none", "-"}:
+    # Collapse space thousands separators (e.g. "1 700,00" or "170 000.50")
+    s = re.sub(r"(?<=\d)\s+(?=\d{3}(?:[.,\s]|$))", "", s)
+    if " " in s:
         return None
-    cleaned = re.sub(r"[^\d,.\-]", "", text)
-    if not cleaned or cleaned in {"-", ".", ","}:
-        return None
-    if "," in cleaned and "." in cleaned:
-        if cleaned.rfind(",") > cleaned.rfind("."):
-            cleaned = cleaned.replace(".", "").replace(",", ".")
+    if "," in s and "." in s:
+        if s.rfind(",") > s.rfind("."):
+            s = s.replace(".", "").replace(",", ".")
         else:
-            cleaned = cleaned.replace(",", "")
-    elif "," in cleaned:
-        parts = cleaned.split(",")
+            s = s.replace(",", "")
+    elif "," in s:
+        parts = s.split(",")
         if len(parts) == 2 and len(parts[1]) in {1, 2}:
-            cleaned = cleaned.replace(",", ".")
+            s = s.replace(",", ".")
+        elif all(len(p) == 3 for p in parts[1:]):
+            s = s.replace(",", "")
         else:
-            cleaned = cleaned.replace(",", "")
+            s = s.replace(",", ".")
+    elif "." in s:
+        parts = s.split(".")
+        if len(parts) > 2 and all(len(p) == 3 for p in parts[1:]):
+            s = s.replace(".", "")
     try:
-        return float(cleaned)
+        return float(s)
     except ValueError:
         return None
+
+
+def parse_number_strict(raw: str | float | int | None) -> tuple[float | None, str | None]:
+    """Parse monetary/numeric strings strictly, preserving Unicode minus and accounting
+    parentheses, ignoring tax rate percentages when paired with an amount, supporting
+    EU/US/space-grouped thousands, and refusing to merge ambiguous multi-amount strings.
+
+    Returns (parsed_float_or_None, reason_if_None_or_ambiguous).
+    """
+    if raw is None:
+        return None, "missing"
+    if isinstance(raw, (int, float)) and not isinstance(raw, bool):
+        return float(raw), None
+    text = str(raw).translate(_MINUS_TRANS).strip()
+    if not text:
+        return None, "missing"
+    low = text.lower()
+    if low in MISSING_VALUE_MARKERS:
+        return None, "missing"
+
+    # Detect accounting negative parentheses around the full value or around the number itself:
+    # e.g. "(45,00 EUR)", "(100,00) EUR", "($1,234.56)"
+    paren_negative = bool(
+        re.search(r"\(\s*(?:EUR|USD|GBP|CHF|[$€£])?\s*\d[\d.,\s]*(?:\s*(?:EUR|USD|GBP|CHF|[$€£]))?\s*\)", text, re.I)
+    )
+
+    # Collect numeric token spans, separating percentage tokens ("21%") from amounts
+    amount_tokens: list[tuple[str, bool]] = []
+    pct_tokens: list[tuple[str, bool]] = []
+    for m in _NUM_TOKEN_RE.finditer(text):
+        num_part = m.group("num")
+        is_pct = bool(m.group("pct"))
+        # Check unary minus either captured inside match or immediately preceding match/currency
+        prefix = text[max(0, m.start() - 4) : m.start()]
+        is_neg = bool(m.group("sign")) or bool(re.search(r"-\s*(?:EUR|USD|GBP|CHF|[$€£])?\s*$", prefix, re.I))
+        # Also detect trailing Unicode/ASCII minus if text is purely like "45,00 EUR -"
+        if not is_neg and text.rstrip().endswith("-") and text.count("-") == 1:
+            is_neg = True
+        if is_pct:
+            pct_tokens.append((num_part, is_neg))
+        else:
+            amount_tokens.append((num_part, is_neg))
+
+    # Ambiguous: multiple distinct monetary/numeric amounts (e.g. "10,00 / 20,00")
+    if len(amount_tokens) > 1:
+        return None, "ambiguous_multiple_amounts"
+
+    chosen: list[tuple[str, bool]] = amount_tokens if amount_tokens else pct_tokens
+    if not chosen:
+        return None, "unparseable"
+
+    num_str, is_neg = chosen[0]
+    val = _normalize_numeric_token(num_str)
+    if val is None:
+        return None, "unparseable"
+    if (is_neg or paren_negative) and val > 0:
+        val = -val
+    return val, None
+
+
+def parse_number(raw: str | float | int | None) -> float | None:
+    val, _reason = parse_number_strict(raw)
+    return val
 
 
 def _eval_ast(node: ast.AST, env: dict[str, float]) -> float:

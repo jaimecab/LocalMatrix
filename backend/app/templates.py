@@ -74,22 +74,22 @@ TEMPLATES: dict[str, dict] = {
             {
                 "name": "Subtotal",
                 "data_type": "currency",
-                "prompt": "Extract the pre-tax Subtotal / Base Imponible numeric amount (exclude VAT/IVA).",
+                "prompt": "Extract the pre-tax taxable amount (Subtotal / Base Imponible / Base neta) BEFORE tax or VAT is added. Do NOT extract the grand total (Total factura / Total a pagar / Importe final), an earlier unapplied quote, or a prior paid balance. Preserve negative signs or parentheses on credit notes.",
             },
             {
                 "name": "VAT",
                 "data_type": "currency",
-                "prompt": "Extract the VAT / IVA tax monetary amount (NOT the percentage rate).",
+                "prompt": "Extract the VAT / IVA tax monetary amount (NOT the percentage rate like 21%). Preserve negative signs or parentheses on credit notes.",
             },
             {
                 "name": "Withholding",
                 "data_type": "currency",
-                "prompt": "Extract any tax withholding/retention amount if present, or 0.00 if none.",
+                "prompt": "Extract any tax withholding/retention/IRPF monetary amount in the final summary if listed, or 0.00 if zero or omitted.",
             },
             {
                 "name": "Total",
                 "data_type": "currency",
-                "prompt": "Extract the final grand total / amount payable billed on the invoice.",
+                "prompt": "Extract ONLY the printed final grand total / amount payable / importe final. NEVER compute or invent a total from subtotal + tax. If pending, undetermined, or absent, return 'Not found'. Preserve negative signs or parentheses on credit notes.",
             },
         ],
         "validation_rules": [

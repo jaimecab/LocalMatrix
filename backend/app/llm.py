@@ -16,6 +16,7 @@ import httpx
 from .config import assert_url_allowed
 from .parser import locate_quote_bboxes
 from .retrieval import RetrievedBlock
+from .validator import MISSING_VALUE_MARKERS, parse_number_strict
 
 EXTRACTION_SCHEMA: dict[str, Any] = {
     "type": "object",
@@ -35,10 +36,10 @@ SYSTEM_PROMPT = (
     "You will receive numbered document blocks formatted like [B0 | Page 1] text.\n"
     "Extract ONLY the requested field directly from the provided blocks.\n"
     "Rules:\n"
-    "1. NEVER guess or invent facts. If absent, set value to 'Not found', confidence to 'low', block_id to '', quote to ''.\n"
-    "2. Keep 'value' concise, clean, and formatted for a spreadsheet cell.\n"
-    "3. If the field is a currency or numeric amount, set 'normalized_number' to the plain float (no symbols), else null.\n"
-    "4. Set 'block_id' to the EXACT block label (e.g. 'B12') where the answer appears.\n"
+    "1. NEVER guess, calculate, or invent missing values. If absent, pending, or undetermined, set value to 'Not found', normalized_number to null, confidence to 'low', block_id to '', quote to ''.\n"
+    "2. Keep 'value' concise, clean, and formatted for a spreadsheet cell, preserving exact negative signs ('-' or parentheses '(amount)') on credit notes/adjustments.\n"
+    "3. If the field is a currency or numeric amount, set 'normalized_number' to the plain signed float (negative for credit notes/refunds/parentheses; no currency symbols or % rates), else null.\n"
+    "4. Set 'block_id' to the EXACT block label (e.g. 'B12') where the answer appears. For multi-page documents, prefer the final settlement/summary section over prior balances or unapplied quotes.\n"
     "5. Set 'quote' to a short, EXACT verbatim excerpt copied word-for-word from that block (5 to 25 words) containing the answer.\n"
     "6. Return valid JSON matching the requested schema."
 )
@@ -95,28 +96,8 @@ def _parse_json_payload(raw_text: str) -> dict[str, Any]:
 
 
 def _coerce_float(val: Any) -> float | None:
-    if val is None or isinstance(val, bool):
-        return None
-    if isinstance(val, (int, float)):
-        return float(val)
-    if isinstance(val, str):
-        cleaned = re.sub(r"[^\d,.\-]", "", val.strip())
-        if not cleaned or cleaned in {"-", ".", ","}:
-            return None
-        if "," in cleaned and "." in cleaned:
-            if cleaned.rfind(",") > cleaned.rfind("."):
-                cleaned = cleaned.replace(".", "").replace(",", ".")
-            else:
-                cleaned = cleaned.replace(",", "")
-        elif "," in cleaned and len(cleaned.split(",")[-1]) in {1, 2}:
-            cleaned = cleaned.replace(",", ".")
-        else:
-            cleaned = cleaned.replace(",", "")
-        try:
-            return float(cleaned)
-        except ValueError:
-            return None
-    return None
+    parsed, _reason = parse_number_strict(val)
+    return parsed
 
 
 async def extract_cell(
@@ -198,14 +179,51 @@ async def extract_cell(
         conf = "low"
     block_label = str(parsed.get("block_id", "")).strip().upper()
     quote = str(parsed.get("quote", "")).strip()
-    norm_num = _coerce_float(parsed.get("normalized_number"))
-    if norm_num is None and data_type in {"currency", "number"} and value.lower() != "not found":
-        norm_num = _coerce_float(value)
-    # Guard against small local models putting the extracted number in normalized_number while leaving value="Not found"
-    if value.lower() == "not found" and norm_num is not None:
-        value = f"{norm_num:,.2f}" if data_type == "currency" else (str(int(norm_num)) if norm_num.is_integer() else f"{norm_num:g}")
-        if conf == "low" and quote:
-            conf = "medium"
+    norm_num: float | None = None
+    low_val = value.lower().strip()
+    is_missing_text = low_val in MISSING_VALUE_MARKERS or any(
+        tok in low_val for tok in ("sin determinar", "pendiente", "to be confirmed", "not found")
+    )
+    if data_type in {"currency", "number"} and not is_missing_text:
+        parsed_val, parse_reason = parse_number_strict(value)
+        if parse_reason == "ambiguous_multiple_amounts":
+            norm_num = None
+            conf = "low"
+        elif parsed_val is not None:
+            # Prefer strictly parsed value from verbatim text/sign over LLM rounding/sign errors
+            norm_num = parsed_val
+        else:
+            norm_num = _coerce_float(parsed.get("normalized_number"))
+    elif not is_missing_text:
+        norm_num = _coerce_float(parsed.get("normalized_number"))
+
+    # Guard: if the quote explicitly shows a negative/parenthesized amount on a credit note,
+    # ensure the sign is preserved even if the model dropped it in 'value'.
+    if norm_num is not None and norm_num > 0 and data_type == "currency" and quote:
+        q_val, q_reason = parse_number_strict(quote)
+        if q_reason is None and q_val is not None and q_val < 0 and abs(abs(q_val) - norm_num) < 0.01:
+            norm_num = -norm_num
+
+    # General grounding guard: if a numeric/currency quote explicitly says pending/undetermined
+    # or contains no digits at all, refuse to trust a model-fabricated number.
+    if not is_missing_text and data_type in {"currency", "number"} and quote:
+        ql = quote.lower()
+        quote_has_digits = bool(re.search(r"\d", quote))
+        quote_is_pending = any(tok in ql for tok in ("sin determinar", "pendiente", "to be confirmed", "tbd", "pending"))
+        if not quote_has_digits and (quote_is_pending or norm_num is not None):
+            norm_num = None
+            value = "Not found"
+            conf = "low"
+            is_missing_text = True
+
+    # Guard against small local models putting a fabricated number in normalized_number when value is missing/pending
+    if is_missing_text:
+        norm_num = None
+        if quote:
+            # If the quote itself clearly says pending/undetermined, keep abstention clean
+            ql = quote.lower()
+            if any(tok in ql for tok in ("sin determinar", "pendiente", "to be confirmed", "tbd")):
+                conf = "low"
 
     block_map = {b.label.upper(): b for b in blocks}
     matched_block = block_map.get(block_label)

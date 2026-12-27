@@ -71,27 +71,96 @@ def _pdf_rect_to_norm_topleft(rect: tuple[float, float, float, float], pw: float
     return {"x0": x0, "y0": y0, "x1": x1, "y1": y1}
 
 
+def _glue_line_fragments(ordered_line: list[tuple[dict[str, float], str]]) -> str:
+    """Join left-to-right fragments on one visual line without detaching signs/parentheses."""
+    if not ordered_line:
+        return ""
+    parts: list[str] = [ordered_line[0][1]]
+    prev_box = ordered_line[0][0]
+    for box, txt in ordered_line[1:]:
+        gap_x = box["x0"] - prev_box["x1"]
+        prev_txt = parts[-1]
+        attach_tight = (
+            gap_x <= 0.006
+            and (
+                prev_txt in {"−", "-", "+", "(", "$", "€", "£"}
+                or prev_txt.endswith(("(", "−", "-"))
+                or txt in {")", "%", ",", "."}
+                or txt.startswith((")", "%"))
+            )
+        )
+        if attach_tight:
+            parts[-1] = prev_txt + txt
+        else:
+            parts.append(txt)
+        prev_box = box
+    return _normalize_whitespace(" ".join(parts))
+
+
 def _group_line_rects_into_blocks(
     page_no: int,
     lines: list[tuple[dict[str, float], str]],
     start_idx: int,
 ) -> list[ParsedBlock]:
-    """Group consecutive PDF text lines into coherent paragraph blocks."""
+    """Cluster PDF text fragments into visual horizontal lines (sorted strictly L->R),
+    then merge vertically adjacent aligned lines into coherent paragraph blocks.
+    This prevents larger-font amounts or Unicode minus signs with slight baseline offsets
+    from jumping ahead of their row label or detaching from their digits.
+    """
     if not lines:
         return []
-    ordered = sorted(lines, key=lambda item: (round(item[0]["y0"], 3), item[0]["x0"]))
+
+    # Step 1: Cluster fragments into visual horizontal lines by vertical center / overlap
+    by_y = sorted(lines, key=lambda item: ((item[0]["y0"] + item[0]["y1"]) * 0.5, item[0]["x0"]))
+    visual_lines: list[list[tuple[dict[str, float], str]]] = []
+    for box, txt in by_y:
+        yc = (box["y0"] + box["y1"]) * 0.5
+        bh = max(0.006, box["y1"] - box["y0"])
+        if not visual_lines:
+            visual_lines.append([(dict(box), txt)])
+            continue
+        cur_line = visual_lines[-1]
+        ref_y0 = min(b["y0"] for b, _ in cur_line)
+        ref_y1 = max(b["y1"] for b, _ in cur_line)
+        ref_yc = (ref_y0 + ref_y1) * 0.5
+        ref_h = max(0.006, ref_y1 - ref_y0)
+        tol = max(0.008, min(bh, ref_h) * 0.65)
+        overlap = min(box["y1"], ref_y1) - max(box["y0"], ref_y0)
+        if abs(yc - ref_yc) <= tol or overlap > 0.25 * min(bh, ref_h):
+            cur_line.append((dict(box), txt))
+        else:
+            visual_lines.append([(dict(box), txt)])
+
+    # Sort inside every visual line strictly left-to-right and split far-apart columns into same-row blocks
+    row_entries: list[tuple[dict[str, float], str]] = []
+    for vline in visual_lines:
+        vline.sort(key=lambda item: item[0]["x0"])
+        # Keep the entire visual row together when grouping horizontal label-value pairs
+        # (e.g. "Base neta   −45,00 EUR") so sign and label remain associated in L->R order.
+        merged_box = {
+            "x0": min(b["x0"] for b, _ in vline),
+            "y0": min(b["y0"] for b, _ in vline),
+            "x1": max(b["x1"] for b, _ in vline),
+            "y1": max(b["y1"] for b, _ in vline),
+        }
+        row_text = _glue_line_fragments(vline)
+        if row_text:
+            row_entries.append((merged_box, row_text))
+
+    # Step 2: Merge narrow consecutive paragraph lines into multi-line blocks,
+    # while keeping full-width key-value rows (spanning wide x-range) as clean separate rows.
     groups: list[tuple[dict[str, float], list[str]]] = []
-    for box, txt in ordered:
+    for box, txt in row_entries:
         if not groups:
             groups.append((dict(box), [txt]))
             continue
         prev_box, prev_texts = groups[-1]
         dy = box["y0"] - prev_box["y1"]
         prev_h = max(0.008, prev_box["y1"] - prev_box["y0"])
-        same_line = abs(box["y0"] - prev_box["y0"]) < 0.009 and box["x0"] <= prev_box["x1"] + 0.06
+        is_wide_row = (box["x1"] - box["x0"]) > 0.55 or (prev_box["x1"] - prev_box["x0"]) > 0.55
         x_overlap = not (box["x1"] < prev_box["x0"] - 0.08 or box["x0"] > prev_box["x1"] + 0.08)
-        next_line = -0.006 <= dy <= max(0.022, prev_h * 1.45) and x_overlap
-        if same_line or next_line:
+        next_line = (not is_wide_row) and (-0.006 <= dy <= max(0.018, prev_h * 1.35)) and x_overlap
+        if next_line:
             prev_box["x0"] = min(prev_box["x0"], box["x0"])
             prev_box["y0"] = min(prev_box["y0"], box["y0"])
             prev_box["x1"] = max(prev_box["x1"], box["x1"])
@@ -417,11 +486,22 @@ def locate_quote_bboxes(
                 candidate_pages.append(p)
 
         if clean_quote:
+            quote_variants = [clean_quote]
+            # Try Unicode minus <-> ASCII hyphen variants when matching PDF text streams
+            if "\u2212" in clean_quote:
+                quote_variants.append(clean_quote.replace("\u2212", "-"))
+            elif "-" in clean_quote:
+                quote_variants.append(clean_quote.replace("-", "\u2212"))
+
             # 1) Exact quote match on hint page first, then rest
             for p_num in candidate_pages:
                 page = pdf[p_num - 1]
                 try:
-                    rects = _search_page_normalized(page, clean_quote)
+                    rects = []
+                    for qv in quote_variants:
+                        rects = _search_page_normalized(page, qv)
+                        if rects:
+                            break
                 finally:
                     page.close()
                 if rects:
