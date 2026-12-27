@@ -86,7 +86,7 @@ export interface AppSettings {
   llm_model: string;
   has_api_key: boolean;
   is_local_endpoint: boolean;
-  parser_engine: 'auto' | 'pymupdf' | 'docling';
+  parser_engine: 'auto' | 'pypdfium2' | 'docling';
   ollama_reachable: boolean;
   ollama_models: string[];
   docling_available: boolean;

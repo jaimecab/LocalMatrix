@@ -67,7 +67,8 @@ def test_air_gap_guard():
 
 def test_parse_pdf_and_quote_bbox():
     pdf_path = CONTRACTS_DIR / "SaaS_Enterprise_DataPulse.pdf"
-    parsed = parse_pdf(pdf_path, engine="pymupdf")
+    parsed = parse_pdf(pdf_path, engine="pypdfium2")
+    assert parsed.parser_engine == "pypdfium2"
     assert parsed.page_count >= 2
     assert len(parsed.blocks) >= 8
     for b in parsed.blocks:
@@ -78,6 +79,26 @@ def test_parse_pdf_and_quote_bbox():
     assert page_no == 2
     assert len(boxes) >= 1
     assert 0.0 <= boxes[0]["x0"] < boxes[0]["x1"] <= 1.0
+
+
+def test_zero_pymupdf_and_formula_injection_guard(isolated_env):
+    from app.exporter import _safe_cell
+
+    # Confirm AGPL PyMuPDF is not imported anywhere in runtime code
+    assert "pymupdf" not in sys.modules
+    assert "fitz" not in sys.modules
+
+    # Confirm CSV/Excel formula injection neutralization
+    assert _safe_cell("=CMD|' /C calc'!A0").startswith("'")
+    assert _safe_cell("+1+1").startswith("'")
+    assert _safe_cell("-2+3").startswith("'")
+    assert _safe_cell("@SUM(A1:A2)").startswith("'")
+    assert _safe_cell("Normal Vendor Ltd") == "Normal Vendor Ltd"
+
+    # Confirm path traversal blocked on SPA catch-all
+    client = TestClient(main.app)
+    r_trav = client.get("/..%2f..%2fbackend%2fapp%2fmain.py")
+    assert "FastAPI" not in r_trav.text
 
 
 def test_currency_parsing_us_and_eu():

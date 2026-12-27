@@ -50,10 +50,12 @@ async def lifespan(_app: FastAPI):
 
 app = FastAPI(
     title="LocalMatrix",
-    version="0.3.0",
+    version="0.4.0",
     description="Open-source, air-gapped tabular document review with exact visual PDF citations.",
     lifespan=lifespan,
 )
+
+MAX_UPLOAD_BYTES = 50 * 1024 * 1024  # 50 MB per uploaded file
 
 app.add_middleware(
     CORSMiddleware,
@@ -453,7 +455,12 @@ async def api_upload_documents(project_id: int, files: list[UploadFile] = File(.
             continue
         safe = _safe_filename(f.filename)
         dest = UPLOAD_DIR / f"{project_id}_{uuid.uuid4().hex[:8]}_{safe}"
-        data = await f.read()
+        data = await f.read(MAX_UPLOAD_BYTES + 1)
+        if len(data) > MAX_UPLOAD_BYTES:
+            raise HTTPException(
+                status_code=413,
+                detail=f"File '{safe}' exceeds the 50 MB upload safety limit.",
+            )
         dest.write_bytes(data)
         with get_conn() as conn:
             ingested.append(_ingest_pdf(conn, project_id, safe, dest, parser_engine))
@@ -508,10 +515,18 @@ def api_serve_pdf(doc_id: int):
     fp = Path(row["filepath"])
     if not fp.exists():
         raise HTTPException(status_code=404, detail="PDF file missing on disk.")
+    ext = fp.suffix.lower()
+    media_map = {
+        ".pdf": "application/pdf",
+        ".docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        ".txt": "text/plain; charset=utf-8",
+        ".md": "text/plain; charset=utf-8",
+    }
+    media_type = media_map.get(ext, "application/octet-stream")
     return FileResponse(
         path=str(fp),
-        media_type="application/pdf",
-        headers={"Content-Disposition": f'inline; filename="{row["filename"]}"'},
+        media_type=media_type,
+        headers={"Content-Disposition": f'inline; filename="{_safe_filename(row["filename"])}"'},
     )
 
 
@@ -1018,7 +1033,9 @@ if FRONTEND_DIST.exists():
     def serve_spa(full_path: str):
         if full_path.startswith("api/"):
             raise HTTPException(status_code=404, detail="API endpoint not found.")
-        candidate = FRONTEND_DIST / full_path
-        if full_path and candidate.is_file():
-            return FileResponse(str(candidate))
-        return FileResponse(str(FRONTEND_DIST / "index.html"))
+        dist_root = FRONTEND_DIST.resolve()
+        if full_path:
+            candidate = (dist_root / full_path).resolve()
+            if candidate.is_relative_to(dist_root) and candidate.is_file():
+                return FileResponse(str(candidate))
+        return FileResponse(str(dist_root / "index.html"))

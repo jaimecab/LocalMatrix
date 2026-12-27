@@ -1,6 +1,6 @@
 """PDF parsing with normalized [0..1] top-left bounding boxes and tight quote lookup.
 
-Primary engine: PyMuPDF (fast, zero-torch, cross-platform).
+Primary engine: pypdfium2 (Apache-2.0 / BSD-3-Clause, fast, zero-torch, cross-platform).
 Optional engine: Docling (auto-detected if installed for deep OCR / complex layouts).
 """
 
@@ -13,7 +13,9 @@ import zipfile
 from dataclasses import dataclass
 from pathlib import Path
 
-import pymupdf as fitz  # PyMuPDF
+import pypdfium2 as pdfium
+
+MAX_DOCX_XML_BYTES = 25 * 1024 * 1024  # 25 MB decompressed zip-bomb guard
 
 
 @dataclass
@@ -59,38 +61,97 @@ def _normalize_whitespace(text: str) -> str:
     return re.sub(r"\s+", " ", text).strip()
 
 
-def _parse_with_pymupdf(filepath: Path) -> tuple[int, list[ParsedBlock]]:
+def _pdf_rect_to_norm_topleft(rect: tuple[float, float, float, float], pw: float, ph: float) -> dict[str, float]:
+    """Convert PDF bottom-left (left, bottom, right, top) rect to normalized top-left [0..1]."""
+    left, bottom, right, top = rect
+    x0 = _clamp01(min(left, right) / pw)
+    x1 = _clamp01(max(left, right) / pw)
+    y0 = _clamp01((ph - max(top, bottom)) / ph)
+    y1 = _clamp01((ph - min(top, bottom)) / ph)
+    return {"x0": x0, "y0": y0, "x1": x1, "y1": y1}
+
+
+def _group_line_rects_into_blocks(
+    page_no: int,
+    lines: list[tuple[dict[str, float], str]],
+    start_idx: int,
+) -> list[ParsedBlock]:
+    """Group consecutive PDF text lines into coherent paragraph blocks."""
+    if not lines:
+        return []
+    ordered = sorted(lines, key=lambda item: (round(item[0]["y0"], 3), item[0]["x0"]))
+    groups: list[tuple[dict[str, float], list[str]]] = []
+    for box, txt in ordered:
+        if not groups:
+            groups.append((dict(box), [txt]))
+            continue
+        prev_box, prev_texts = groups[-1]
+        dy = box["y0"] - prev_box["y1"]
+        prev_h = max(0.008, prev_box["y1"] - prev_box["y0"])
+        same_line = abs(box["y0"] - prev_box["y0"]) < 0.009 and box["x0"] <= prev_box["x1"] + 0.06
+        x_overlap = not (box["x1"] < prev_box["x0"] - 0.08 or box["x0"] > prev_box["x1"] + 0.08)
+        next_line = -0.006 <= dy <= max(0.022, prev_h * 1.45) and x_overlap
+        if same_line or next_line:
+            prev_box["x0"] = min(prev_box["x0"], box["x0"])
+            prev_box["y0"] = min(prev_box["y0"], box["y0"])
+            prev_box["x1"] = max(prev_box["x1"], box["x1"])
+            prev_box["y1"] = max(prev_box["y1"], box["y1"])
+            prev_texts.append(txt)
+        else:
+            groups.append((dict(box), [txt]))
+
     blocks: list[ParsedBlock] = []
-    with fitz.open(str(filepath)) as pdf:
+    idx = start_idx
+    for box, texts in groups:
+        merged = _normalize_whitespace(" ".join(texts))
+        if not merged:
+            continue
+        blocks.append(
+            ParsedBlock(
+                page_no=page_no,
+                block_idx=idx,
+                text=merged,
+                x0=box["x0"],
+                y0=box["y0"],
+                x1=box["x1"],
+                y1=box["y1"],
+            )
+        )
+        idx += 1
+    return blocks
+
+
+def _parse_with_pypdfium(filepath: Path) -> tuple[int, list[ParsedBlock]]:
+    blocks: list[ParsedBlock] = []
+    pdf = pdfium.PdfDocument(str(filepath))
+    try:
         page_count = len(pdf)
         global_idx = 0
         for p_idx in range(page_count):
             page = pdf[p_idx]
-            pw = page.rect.width or 1.0
-            ph = page.rect.height or 1.0
-            raw_blocks = page.get_text("blocks")
-            # Sort top-to-bottom, left-to-right for stable reading order
-            raw_blocks = sorted(raw_blocks, key=lambda b: (round(b[1], 1), round(b[0], 1)))
-            for b in raw_blocks:
-                # b = (x0, y0, x1, y1, text, block_no, block_type)
-                if len(b) < 7 or b[6] != 0:
-                    continue
-                txt = _normalize_whitespace(str(b[4]))
-                if not txt:
-                    continue
-                blocks.append(
-                    ParsedBlock(
-                        page_no=p_idx + 1,
-                        block_idx=global_idx,
-                        text=txt,
-                        x0=_clamp01(b[0] / pw),
-                        y0=_clamp01(b[1] / ph),
-                        x1=_clamp01(b[2] / pw),
-                        y1=_clamp01(b[3] / ph),
-                    )
-                )
-                global_idx += 1
-    return page_count, blocks
+            tp = page.get_textpage()
+            try:
+                pw, ph = page.get_size()
+                pw = float(pw or 1.0)
+                ph = float(ph or 1.0)
+                n_rects = tp.count_rects()
+                raw_lines: list[tuple[dict[str, float], str]] = []
+                for r_idx in range(n_rects):
+                    rect = tp.get_rect(r_idx)
+                    txt = _normalize_whitespace(tp.get_text_bounded(*rect))
+                    if not txt:
+                        continue
+                    box = _pdf_rect_to_norm_topleft(rect, pw, ph)
+                    raw_lines.append((box, txt))
+                page_blocks = _group_line_rects_into_blocks(p_idx + 1, raw_lines, global_idx)
+                blocks.extend(page_blocks)
+                global_idx += len(page_blocks)
+            finally:
+                tp.close()
+                page.close()
+        return page_count, blocks
+    finally:
+        pdf.close()
 
 
 def _parse_with_docling(filepath: Path) -> tuple[int, list[ParsedBlock]]:
@@ -116,7 +177,6 @@ def _parse_with_docling(filepath: Path) -> tuple[int, list[ParsedBlock]]:
         p_no = int(prov.page_no)
         pw, ph = page_sizes.get(p_no, (612.0, 792.0))
         bb = prov.bbox
-        # Docling uses BOTTOMLEFT origin by default; convert to TOPLEFT [0..1]
         origin = str(getattr(bb, "coord_origin", "BOTTOMLEFT")).upper()
         if "BOTTOM" in origin:
             top = ph - max(bb.t, bb.b)
@@ -149,7 +209,13 @@ def _parse_docx_blocks(filepath: Path) -> tuple[int, list[ParsedBlock]]:
     with zipfile.ZipFile(filepath, "r") as zf:
         if "word/document.xml" not in zf.namelist():
             return 1, []
-        xml_bytes = zf.read("word/document.xml")
+        info = zf.getinfo("word/document.xml")
+        if info.file_size > MAX_DOCX_XML_BYTES:
+            raise ValueError("DOCX document.xml exceeds 25 MB safety limit.")
+        with zf.open(info, "r") as stream:
+            xml_bytes = stream.read(MAX_DOCX_XML_BYTES + 1)
+        if len(xml_bytes) > MAX_DOCX_XML_BYTES:
+            raise ValueError("DOCX document.xml exceeds 25 MB safety limit.")
 
     root = ET.fromstring(xml_bytes)
     ns = {"w": "http://schemas.openxmlformats.org/wordprocessingml/2006/main"}
@@ -254,8 +320,8 @@ def parse_pdf(filepath: Path, engine: str = "auto") -> ParsedDocument:
             blocks=blocks,
         )
 
-    page_count, blocks = _parse_with_pymupdf(filepath)
-    used_engine = "pymupdf"
+    page_count, blocks = _parse_with_pypdfium(filepath)
+    used_engine = "pypdfium2"
 
     # If auto mode encounters a likely scanned PDF (no extracted text) and docling is available, fall back.
     if engine == "auto" and not blocks and docling_available():
@@ -290,20 +356,26 @@ def _merge_rects(rects: list[dict[str, float]]) -> list[dict[str, float]]:
     return merged
 
 
-def _search_page_normalized(page: fitz.Page, needle: str) -> list[dict[str, float]]:
-    pw = page.rect.width or 1.0
-    ph = page.rect.height or 1.0
-    hits = page.search_for(needle, quads=False)
-    out = [
-        {
-            "x0": _clamp01(r.x0 / pw),
-            "y0": _clamp01(r.y0 / ph),
-            "x1": _clamp01(r.x1 / pw),
-            "y1": _clamp01(r.y1 / ph),
-        }
-        for r in hits
-    ]
-    return _merge_rects(out)
+def _search_page_normalized(page, needle: str) -> list[dict[str, float]]:
+    pw, ph = page.get_size()
+    pw = float(pw or 1.0)
+    ph = float(ph or 1.0)
+    tp = page.get_textpage()
+    try:
+        searcher = tp.search(needle, match_case=False)
+        out: list[dict[str, float]] = []
+        while True:
+            hit = searcher.get_next()
+            if not hit:
+                break
+            ci, cc = hit
+            rc = tp.count_rects(ci, cc)
+            for r_idx in range(rc):
+                rect = tp.get_rect(r_idx)
+                out.append(_pdf_rect_to_norm_topleft(rect, pw, ph))
+        return _merge_rects(out)
+    finally:
+        tp.close()
 
 
 def _within_block(rect: dict[str, float], block_bbox: dict[str, float] | None) -> bool:
@@ -331,15 +403,16 @@ def locate_quote_bboxes(
     if filepath.suffix.lower() != ".pdf":
         return page_no or 1, ([fallback_bbox] if fallback_bbox else [])
 
-    with fitz.open(str(filepath)) as pdf:
-        if len(pdf) == 0:
+    pdf = pdfium.PdfDocument(str(filepath))
+    try:
+        n_pages = len(pdf)
+        if n_pages == 0:
             return page_no, ([fallback_bbox] if fallback_bbox else [])
 
         candidate_pages: list[int] = []
-        if page_no and 1 <= page_no <= len(pdf):
+        if page_no and 1 <= page_no <= n_pages:
             candidate_pages.append(page_no)
-        # Try other pages only if quote isn't found on hint page
-        for p in range(1, len(pdf) + 1):
+        for p in range(1, n_pages + 1):
             if p not in candidate_pages:
                 candidate_pages.append(p)
 
@@ -347,7 +420,10 @@ def locate_quote_bboxes(
             # 1) Exact quote match on hint page first, then rest
             for p_num in candidate_pages:
                 page = pdf[p_num - 1]
-                rects = _search_page_normalized(page, clean_quote)
+                try:
+                    rects = _search_page_normalized(page, clean_quote)
+                finally:
+                    page.close()
                 if rects:
                     if p_num == page_no and fallback_bbox:
                         scoped = [r for r in rects if _within_block(r, fallback_bbox)]
@@ -360,25 +436,29 @@ def locate_quote_bboxes(
             for window in (8, 6, 4, 3):
                 if len(words) < window:
                     continue
-                # Try chunks starting from the beginning and middle
                 starts = list(range(0, len(words) - window + 1, max(1, (len(words) - window) // 3 or 1)))
                 if (len(words) - window) not in starts:
                     starts.append(len(words) - window)
-                for p_num in ([page_no] if page_no and 1 <= page_no <= len(pdf) else candidate_pages[:2]):
+                target_pages = [page_no] if page_no and 1 <= page_no <= n_pages else candidate_pages[:2]
+                for p_num in target_pages:
                     page = pdf[p_num - 1]
                     collected: list[dict[str, float]] = []
-                    for s in starts:
-                        phrase = " ".join(words[s : s + window]).strip(".,;:()[]{}\"'")
-                        if len(phrase) < 6:
-                            continue
-                        rects = _search_page_normalized(page, phrase)
-                        if fallback_bbox:
-                            scoped = [r for r in rects if _within_block(r, fallback_bbox)]
-                            rects = scoped or rects
-                        if rects:
-                            collected.extend(rects)
+                    try:
+                        for s in starts:
+                            phrase = " ".join(words[s : s + window]).strip(".,;:()[]{}\"'")
+                            if len(phrase) < 6:
+                                continue
+                            rects = _search_page_normalized(page, phrase)
+                            if fallback_bbox:
+                                scoped = [r for r in rects if _within_block(r, fallback_bbox)]
+                                rects = scoped or rects
+                            if rects:
+                                collected.extend(rects)
+                    finally:
+                        page.close()
                     if collected:
-                        # Deduplicate overlapping boxes
                         return p_num, _merge_rects(collected)[:8]
+    finally:
+        pdf.close()
 
     return page_no, ([fallback_bbox] if fallback_bbox else [])

@@ -26,7 +26,7 @@ CREATE TABLE IF NOT EXISTS documents (
     filepath TEXT NOT NULL,
     sha256 TEXT NOT NULL,
     page_count INTEGER NOT NULL DEFAULT 1,
-    parser_engine TEXT NOT NULL DEFAULT 'pymupdf',
+    parser_engine TEXT NOT NULL DEFAULT 'pypdfium2',
     status TEXT NOT NULL DEFAULT 'ready',
     created_at TEXT NOT NULL,
     FOREIGN KEY (project_id) REFERENCES projects(id) ON DELETE CASCADE

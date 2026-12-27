@@ -57,7 +57,7 @@ export const TopBar: React.FC<TopBarProps> = ({
           </div>
           <div className="flex flex-col leading-none">
             <span className="font-semibold text-sm tracking-tight text-white">LocalMatrix</span>
-            <span className="text-[10px] text-slate-400 font-medium tracking-wide">v0.3 · APACHE-2.0</span>
+            <span className="text-[10px] text-slate-400 font-medium tracking-wide">v0.4 · APACHE-2.0</span>
           </div>
         </div>
 

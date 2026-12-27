@@ -9,6 +9,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import json
+import re
 import sys
 import tempfile
 import time
@@ -92,7 +93,7 @@ CONTRACT_TRUTH = {
         "Annual Value": 64800.0,
         "Expiration Date": "2029-02-28",
         "Auto-Renewal": "90",
-        "Governing Law": "span",
+        "Governing Law": "spain",
     },
     "VendorAgreement_NordicLogistics.pdf": {
         "Counterparty": "nordiclogistics",
@@ -113,18 +114,26 @@ CONTRACT_TRUTH = {
         "Annual Value": 24000.0,
         "Expiration Date": "2026-10-31",
         "Auto-Renewal": "no",
-        "Governing Law": "span",
+        "Governing Law": "spain",
     },
 }
 
 
 def _check_match(value: str, num: float | None, expected: str | float) -> bool:
     if isinstance(expected, (int, float)):
-        if num is not None and abs(num - float(expected)) <= 0.05:
-            return True
-        cleaned = value.replace(",", "").replace(" ", "")
-        return str(int(expected)) in cleaned if float(expected).is_integer() else f"{expected:.1f}" in cleaned
-    return expected.lower() in (value or "").lower()
+        if num is not None:
+            return abs(num - float(expected)) <= 0.05
+        # Strict numeric extraction fallback (no loose digit-substring matches)
+        from app.validator import parse_number
+        parsed = parse_number(value or "")
+        return parsed is not None and abs(parsed - float(expected)) <= 0.05
+    pat = r"\b" + re.escape(expected.lower()) + r"\b"
+    if re.search(pat, (value or "").lower()):
+        return True
+    # Allow adjective form for Spain
+    if expected.lower() == "spain" and re.search(r"\bspanish\b", (value or "").lower()):
+        return True
+    return False
 
 
 async def benchmark_model(model: str, base_url: str) -> dict:

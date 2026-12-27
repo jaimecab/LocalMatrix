@@ -190,7 +190,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ settings, onClose,
   const [baseUrl, setBaseUrl] = useState(settings.llm_base_url);
   const [model, setModel] = useState(settings.llm_model);
   const [apiKey, setApiKey] = useState('');
-  const [parserEngine, setParserEngine] = useState<'auto' | 'pymupdf' | 'docling'>(
+  const [parserEngine, setParserEngine] = useState<'auto' | 'pypdfium2' | 'docling'>(
     settings.parser_engine
   );
   const [err, setErr] = useState<string | null>(null);
@@ -272,11 +272,11 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ settings, onClose,
               <label className="block text-xs font-medium text-slate-300 mb-1">PDF Parser</label>
               <select
                 value={parserEngine}
-                onChange={(e) => setParserEngine(e.target.value as 'auto' | 'pymupdf' | 'docling')}
+                onChange={(e) => setParserEngine(e.target.value as 'auto' | 'pypdfium2' | 'docling')}
                 className="w-full rounded-md bg-slate-950 border border-slate-700 px-3 py-2 text-xs text-white"
               >
-                <option value="auto">Auto (PyMuPDF + Docling OCR fallback)</option>
-                <option value="pymupdf">PyMuPDF (Fast digital PDFs)</option>
+                <option value="auto">Auto (PDFium + Docling OCR fallback)</option>
+                <option value="pypdfium2">PDFium / pypdfium2 (Apache-2.0, fast)</option>
                 <option value="docling" disabled={!settings.docling_available}>
                   Docling {settings.docling_available ? '(Installed)' : '(Optional extra)'}
                 </option>

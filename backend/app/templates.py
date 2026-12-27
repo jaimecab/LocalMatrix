@@ -11,7 +11,7 @@ TEMPLATES: dict[str, dict] = {
             {
                 "name": "Counterparty",
                 "data_type": "text",
-                "prompt": "Identify the external vendor, landlord, or service provider (the OTHER party, NOT Acme Digital Operations S.L.).",
+                "prompt": "Identify the external vendor, landlord, or counterparty company/entity named in the agreement (not the reviewing buyer/tenant if two parties are listed).",
             },
             {
                 "name": "Annual Value",
@@ -26,7 +26,7 @@ TEMPLATES: dict[str, dict] = {
             {
                 "name": "Auto-Renewal",
                 "data_type": "text",
-                "prompt": "Does the contract automatically renew? Answer Yes/No and specify the required notice period (e.g., 'Yes (90 days notice)').",
+                "prompt": "Does the contract automatically renew? Answer Yes or No and state any notice period mentioned.",
             },
             {
                 "name": "Termination Penalty",
@@ -41,7 +41,7 @@ TEMPLATES: dict[str, dict] = {
             {
                 "name": "Governing Law",
                 "data_type": "text",
-                "prompt": "Extract the governing law country or state (e.g., Spain, Germany, Sweden, Delaware US).",
+                "prompt": "Extract the governing law jurisdiction (country, state, or legal system).",
             },
         ],
         "validation_rules": [],
@@ -54,17 +54,17 @@ TEMPLATES: dict[str, dict] = {
             {
                 "name": "Vendor",
                 "data_type": "text",
-                "prompt": "Extract the ISSUING supplier/seller company name (the sender billing us). NEVER return the 'Bill To' customer name.",
+                "prompt": "Extract the issuing vendor/supplier name (the seller, not the billed recipient).",
             },
             {
                 "name": "Tax ID / NIF",
                 "data_type": "text",
-                "prompt": "Extract the supplier/seller Tax ID / NIF listed right under the vendor name (NOT the 'Bill To' customer Tax ID).",
+                "prompt": "Extract the supplier tax identification number (VAT ID, EIN, NIF, or Tax ID).",
             },
             {
                 "name": "Invoice #",
                 "data_type": "text",
-                "prompt": "Extract the invoice number (e.g., INV-2026-001).",
+                "prompt": "Extract the invoice reference or number.",
             },
             {
                 "name": "Issue Date",
@@ -84,12 +84,12 @@ TEMPLATES: dict[str, dict] = {
             {
                 "name": "Withholding",
                 "data_type": "currency",
-                "prompt": "Extract the IRPF withholding monetary amount. Return 0.00 if zero or not applied.",
+                "prompt": "Extract any tax withholding/retention amount if present, or 0.00 if none.",
             },
             {
                 "name": "Total",
                 "data_type": "currency",
-                "prompt": "Find the line labeled 'TOTAL DUE' and return the exact billed final monetary amount in both 'value' and 'normalized_number'.",
+                "prompt": "Extract the final grand total / amount payable billed on the invoice.",
             },
         ],
         "validation_rules": [

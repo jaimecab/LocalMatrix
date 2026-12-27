@@ -11,6 +11,13 @@ from openpyxl.styles import Alignment, Font, PatternFill
 from openpyxl.utils import get_column_letter
 
 
+def _safe_cell(val):
+    """Neutralize CSV/Excel formula injection for untrusted strings."""
+    if isinstance(val, str) and val and val[0] in ("=", "+", "-", "@", "\t", "\r"):
+        return "'" + val
+    return val
+
+
 def _load_matrix(conn: sqlite3.Connection, project_id: int):
     project = conn.execute("SELECT id, name FROM projects WHERE id=?", (project_id,)).fetchone()
     docs = conn.execute(
@@ -63,7 +70,7 @@ def export_project_xlsx(conn: sqlite3.Connection, project_id: int) -> bytes:
                 if entry["normalized_number"] is not None and c["data_type"] in {"currency", "number"}:
                     row_values.append(float(entry["normalized_number"]))
                 else:
-                    row_values.append(str(entry["value"]))
+                    row_values.append(_safe_cell(str(entry["value"])))
                 if entry["validation_flag"] == "mismatch":
                     has_mismatch = True
                 elif entry["validation_flag"] == "ok":
@@ -123,16 +130,16 @@ def export_project_xlsx(conn: sqlite3.Connection, project_id: int) -> bytes:
                 continue
             ws_audit.append(
                 [
-                    str(doc["filename"]),
-                    str(c["name"]),
-                    str(entry["value"]),
+                    _safe_cell(str(doc["filename"])),
+                    _safe_cell(str(c["name"])),
+                    _safe_cell(str(entry["value"])),
                     entry["normalized_number"],
-                    str(entry["confidence"]),
+                    _safe_cell(str(entry["confidence"])),
                     "Yes" if entry["verified"] else "No",
                     entry["page_no"],
-                    str(entry["quote"]),
-                    str(entry["validation_flag"]),
-                    str(entry["validation_msg"]),
+                    _safe_cell(str(entry["quote"])),
+                    _safe_cell(str(entry["validation_flag"])),
+                    _safe_cell(str(entry["validation_msg"])),
                 ]
             )
 
@@ -154,12 +161,12 @@ def export_project_csv(conn: sqlite3.Connection, project_id: int) -> str:
     _project, docs, cols, cell_map = _load_matrix(conn, project_id)
     out = io.StringIO()
     writer = csv.writer(out)
-    writer.writerow(["Document", "Pages"] + [str(c["name"]) for c in cols])
+    writer.writerow([_safe_cell("Document"), _safe_cell("Pages")] + [_safe_cell(str(c["name"])) for c in cols])
     for doc in docs:
         doc_id = int(doc["id"])
-        row = [str(doc["filename"]), int(doc["page_count"])]
+        row = [_safe_cell(str(doc["filename"])), int(doc["page_count"])]
         for c in cols:
             entry = cell_map.get((doc_id, int(c["id"])))
-            row.append(str(entry["value"]) if entry else "")
+            row.append(_safe_cell(str(entry["value"])) if entry else "")
         writer.writerow(row)
     return out.getvalue()

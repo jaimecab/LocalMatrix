@@ -4,7 +4,7 @@
 > Turn folders of messy PDFs into a verifiable Excel-like matrix with **exact yellow bounding-box citations** and **deterministic math audits** — running entirely on your own machine with Wi-Fi OFF.
 
 ![License](https://img.shields.io/badge/license-Apache--2.0-blue)
-![Release](https://img.shields.io/badge/release-v0.3.0-amber)
+![Release](https://img.shields.io/badge/release-v0.4.0-amber)
 ![Air-Gapped](https://img.shields.io/badge/privacy-100%25%20Air--Gapped-10b981)
 ![Ollama](https://img.shields.io/badge/LLM-Ollama%20%7C%20llama.cpp%20%7C%20BYOK-f59e0b)
 ![Zero Cloud](https://img.shields.io/badge/cloud%20cost-%240-slate)
@@ -15,17 +15,22 @@
 > - **Invoices Pack (5 PDFs × 8 cols = 40 cells):** **44.4s (1.11s/cell)** · **40/40 exact bbox citations (100%)** · **0 errors** · catches deliberate **+45.00 € billing mismatch** in `INV-2026-004_MeridianDesign.pdf`
 > - **Contracts Pack (5 multi-page PDFs × 7 cols = 35 cells):** **49.2s (1.41s/cell)** · **35/35 exact bbox citations (100%)** · **0 errors** · jumps straight to Page 2 auto-renewal traps & termination penalties
 
-## Local LLM Benchmarks (RTX 5060 8 GB VRAM, Wi-Fi OFF)
+## Verified Unseen Hold-Out Benchmark (RTX 5060 8 GB VRAM, Wi-Fi OFF)
 
-Reproduce anytime with:
+Starting in **`v0.4.0`**, LocalMatrix uses **pure Apache-2.0 / BSD-3-Clause `pypdfium2`** (AGPL-3.0 `PyMuPDF` fully removed!), de-leaked generic templates (zero demo party names/phrases), and strict word-boundary/numeric scoring on an **unseen 4-document international hold-out corpus** (UK GBP invoice, US USD invoice with deliberate +\$100 math error, Tokyo MSA, Zurich warehouse lease):
+
 ```bash
-python backend/scripts/benchmark_models.py --models gemma3:4b qwen2.5-coder:7b
+python backend/scripts/benchmark_unseen.py --models gemma3:4b qwen2.5-coder:7b
 ```
 
-| Model | Cells (5 Invoices + 5 Contracts) | Total Time | Sec/Cell | Ground-Truth Accuracy | BBox Coverage | Math Audit |
+| Model | Cells (4 Unseen Docs) | Total Time | Sec/Cell | Strict Hold-Out Accuracy | BBox Coverage | Math Audit |
 | :--- | :---: | :---: | :---: | :---: | :---: | :---: |
-| **`gemma3:4b`** *(recommended)* | 75 | 121.46s | 1.62s | **65/65 (100.0%)** | **75/75 (100%)** | **5/5 PASS** |
-| `qwen2.5-coder:7b` | 75 | 110.06s | 1.47s | **61/65 (93.8%)** | 73/75 (97%) | **5/5 PASS** |
+| **`gemma3:4b`** *(recommended)* | 30 | 42.77s | 1.43s | **25/26 (96.2%)** | **30/30 (100%)** | **2/2 PASS** |
+| `qwen2.5-coder:7b` | 30 | 42.46s | 1.42s | **20/26 (76.9%)** | 27/30 (90%) | **2/2 PASS** |
+
+*(Only miss for `gemma3:4b`: picked Tenant `Alpine Distribution GmbH` instead of Landlord `Helvetia` on the Zurich lease — real, uninflated hold-out accuracy.)*
+
+*(To also run the built-in 10-document demo pack check: `python backend/scripts/benchmark_models.py --models gemma3:4b qwen2.5-coder:7b`.)*
 
 ### Side-by-Side Document Comparison (`DIFF` + `LOW`/`HIGH` Badges)
 ![Side-by-Side Contract Comparison — Diff Detection & Source Jump](assets/compare-demo.png)
@@ -70,7 +75,7 @@ Chatting with one PDF at a time doesn't scale when you have **50 contracts, 120 
 
 ```mermaid
 flowchart LR
-    PDF["Local PDFs\n(Contracts, Invoices, RFPs)"] --> PARSER["Fast Parser\nPyMuPDF + Optional Docling OCR\n(Normalized 0..1 BBoxes)"]
+    PDF["Local PDFs\n(Contracts, Invoices, RFPs)"] --> PARSER["Fast Parser\npypdfium2 (Apache-2.0/BSD-3)\n+ Optional Docling OCR"]
     PARSER --> DB[("SQLite + FTS5\nBlocks & Provenance")]
     DB --> RET["Hybrid Retriever\n(FTS5 + Lexical Windowing\nfor 8 GB VRAM GPUs)"]
     RET --> GUARD{"Air-Gap Guard\n(Blocks non-localhost)"}
@@ -123,9 +128,9 @@ Export your project's columns and safe AST validation rules (ZERO private docume
 - `es_autonomos_trimestre.localmatrix.json` — Spanish quarterly expense/invoice audit (`Base Imponible + IVA - IRPF == Total`).
 - `nda_red_flags.localmatrix.json` — NDA trap detector (Mutual vs One-Way, Residuals, Non-Solicit, Survival Term).
 
-## Native Desktop Wrapper (Tauri v2)
+## Windows Desktop Launcher (Tauri v2)
 
-A precompiled Windows executable (`localmatrix-desktop-v0.3.0-win64.exe`, 8.6 MB) is attached to the [v0.3.0 Release](https://github.com/jaimecab/LocalMatrix/releases/tag/v0.3.0). To build from source:
+A lightweight Tauri v2 Windows launcher (`localmatrix-launcher-win64.exe`, 8.64 MB) is attached to the [v0.4.0 Release](https://github.com/jaimecab/LocalMatrix/releases/tag/v0.4.0). **Note:** It is a *launcher* (not a self-contained Python bundle) — place it inside the cloned `LocalMatrix` directory after running `.\start.ps1`. If launched without a local backend, it immediately displays a setup screen with exact commands. To build from source:
 ```bash
 cd src-tauri
 cargo build --release
